@@ -390,19 +390,18 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/admin/services")
     async def api_admin_add_service(request: Request, sess=Depends(require_admin)):
         body = await _json_body(request)
-        name_uz = " ".join((body.get("name_uz") or "").split())
-        name_ru = " ".join((body.get("name_ru") or name_uz).split())
+        name_ru = " ".join((body.get("name_ru") or "").split())
         price = parse_price(body.get("price")) if body.get("price") is not None else 1
         currency = body.get("currency", "RUB")
 
-        if not 2 <= len(name_uz) <= 80 or not 2 <= len(name_ru) <= 80:
+        if not 2 <= len(name_ru) <= 80:
             return json_err("bad_service_name")
         if price is None:
             return json_err("bad_price")
         if currency != "RUB":
             return json_err("bad_currency")
 
-        service_id = await db.add_service(name_uz, name_ru, price, currency)
+        service_id = await db.add_service(name_ru, price, currency)
         if service_id is None:
             return json_err("duplicate_service")
         return {"ok": True, "service_id": service_id}
@@ -411,17 +410,13 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def api_admin_update_service(service_id: int, request: Request, sess=Depends(require_admin)):
         body = await _json_body(request)
         fields = {}
-        if "name_uz" in body and body["name_uz"]:
-            name_uz = " ".join(body["name_uz"].split())
-            if not 2 <= len(name_uz) <= 80:
-                return json_err("bad_service_name")
-            fields["name"] = name_uz
-            fields["name_key"] = name_uz.casefold()
-            fields["name_uz"] = name_uz
-        if "name_ru" in body and body["name_ru"]:
-            name_ru = " ".join(body["name_ru"].split())
+        if "name_ru" in body:
+            name_ru = " ".join((body.get("name_ru") or "").split())
             if not 2 <= len(name_ru) <= 80:
                 return json_err("bad_service_name")
+            fields["name"] = name_ru
+            fields["name_key"] = name_ru.casefold()
+            fields["name_uz"] = name_ru
             fields["name_ru"] = name_ru
         if "price" in body and body["price"] is not None:
             price = parse_price(body["price"])

@@ -408,12 +408,12 @@ class Database:
         return rc > 0
 
     # ---------- xizmatlar ----------
-    async def add_service(self, name_uz: str, name_ru: str, price: int, currency: str):
+    async def add_service(self, name_ru: str, price: int, currency: str):
         try:
             return await self._insert_id(
                 "INSERT INTO services (name, name_key, name_uz, name_ru, price, currency, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (name_uz, name_uz.casefold(), name_uz, name_ru, price, currency, utcnow()),
+                (name_ru, name_ru.casefold(), name_ru, name_ru, price, currency, utcnow()),
             )
         except (sqlite3.IntegrityError, *PG_UNIQUE_EXC):
             return None
@@ -454,7 +454,7 @@ class Database:
             if service:
                 items_to_insert.append((
                     service_id,
-                    service.get("name_uz") or service["name"],
+                    service.get("name_ru") or service["name"],
                     service["price"],
                     service["currency"],
                 ))
@@ -690,7 +690,7 @@ class Database:
             if service:
                 items_to_insert.append((
                     service_id,
-                    service.get("name_uz") or service["name"],
+                    service.get("name_ru") or service["name"],
                     service["price"],
                     service["currency"],
                 ))

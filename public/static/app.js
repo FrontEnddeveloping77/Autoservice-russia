@@ -489,7 +489,6 @@
     if (langBtn) langBtn.onclick = doToggleLang;
     const langMobile = document.getElementById("btn-lang-mobile");
     if (langMobile) langMobile.onclick = doToggleLang;
-
     const outBtn = document.getElementById("btn-logout");
     if (outBtn) outBtn.onclick = doLogout;
     const outMobile = document.getElementById("btn-logout-mobile");
@@ -1510,7 +1509,6 @@
             <div class="row-between">
               <div>
                 <div style="font-weight:900;font-size:17px">${esc(svcName(s))}</div>
-                <div style="font-size:13px;color:var(--text-muted)">UZ: ${esc(s.name_uz || s.name)} · RU: ${esc(s.name_ru || s.name)}</div>
               </div>
             </div>
             <div class="btn-row" style="margin-top:10px">
@@ -1527,18 +1525,14 @@
     const openServiceForm = (existing = null) => {
       openModal(existing ? t("edit_btn") : t("add_service"), `
         <form id="svc-form">
-          <div class="field"><label>${esc(t("name_uz"))}</label><input class="input" id="sf-uz" value="${esc(existing ? (existing.name_uz || existing.name) : "")}" required /></div>
-          <div class="field"><label>${esc(t("name_ru"))}</label><input class="input" id="sf-ru" value="${esc(existing ? (existing.name_ru || existing.name) : "")}" /></div>
+          <div class="field"><label>${esc(t("name_ru"))}</label><input class="input" id="sf-name" lang="ru" spellcheck="true" value="${esc(existing ? (existing.name_ru || existing.name) : "")}" required /></div>
           <button type="submit" class="btn btn-primary btn-block">${esc(t("save"))}</button>
         </form>
       `, (bodyEl) => {
         bodyEl.querySelector("#svc-form").onsubmit = async (e) => {
           e.preventDefault();
-          const nameUz = bodyEl.querySelector("#sf-uz").value.trim();
-          const nameRu = bodyEl.querySelector("#sf-ru").value.trim() || nameUz;
           const payload = {
-            name_uz: nameUz,
-            name_ru: nameRu,
+            name_ru: bodyEl.querySelector("#sf-name").value.trim(),
             currency: "RUB",
           };
           try {
