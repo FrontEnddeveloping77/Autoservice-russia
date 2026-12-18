@@ -661,6 +661,10 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def index_page():
         return FileResponse(os.path.join(PUBLIC_DIR, "index.html"))
 
+    @app.get("/favicon.ico")
+    async def favicon():
+        return Response(status_code=204)
+
     return app
 
 
