@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sqlite3
 import time
@@ -5,11 +6,22 @@ from datetime import datetime, timedelta, timezone
 
 import aiosqlite
 
+try:
+    import asyncpg
+    PG_UNIQUE_EXC = (asyncpg.UniqueViolationError,)
+except Exception:
+    asyncpg = None
+    PG_UNIQUE_EXC = ()
+
 from auth import hash_password, verify_password
 
-SCHEMA = """
+
+def _schema_sql(is_pg: bool) -> str:
+    pk = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    blob_type = "BYTEA" if is_pg else "BLOB"
+    return f"""
 CREATE TABLE IF NOT EXISTS workers (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    id            {pk},
     full_name     TEXT NOT NULL,
     specialty     TEXT NOT NULL,
     phone         TEXT,
@@ -21,7 +33,7 @@ CREATE TABLE IF NOT EXISTS workers (
 );
 
 CREATE TABLE IF NOT EXISTS services (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          {pk},
     name        TEXT NOT NULL,
     name_key    TEXT NOT NULL,
     name_uz     TEXT,
@@ -34,7 +46,7 @@ CREATE TABLE IF NOT EXISTS services (
 );
 
 CREATE TABLE IF NOT EXISTS orders (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          {pk},
     car_plate   TEXT NOT NULL,
     status      TEXT NOT NULL DEFAULT 'new'
                 CHECK (status IN ('new', 'in_progress', 'done', 'cancelled')),
@@ -43,7 +55,7 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 
 CREATE TABLE IF NOT EXISTS order_items (
-    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                   {pk},
     order_id             INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
     service_id           INTEGER REFERENCES services(id),
     worker_id            INTEGER REFERENCES workers(id),
@@ -57,7 +69,7 @@ CREATE TABLE IF NOT EXISTS order_items (
 );
 
 CREATE TABLE IF NOT EXISTS payments (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          {pk},
     order_id    INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
     amount      INTEGER NOT NULL CHECK (amount > 0),
     currency    TEXT NOT NULL CHECK (currency IN ('RUB', 'UZS')),
@@ -65,7 +77,7 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 
 CREATE TABLE IF NOT EXISTS worker_shifts (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    id            {pk},
     worker_id     INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     arrived_at    TEXT NOT NULL,
     left_at       TEXT,
@@ -93,14 +105,26 @@ CREATE TABLE IF NOT EXISTS worker_daily_stats (
 );
 
 CREATE TABLE IF NOT EXISTS attendance_events (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    worker_id   INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
-    event_type  TEXT NOT NULL CHECK (event_type IN ('arrived', 'left')),
-    event_at    TEXT NOT NULL,
+    id           {pk},
+    worker_id    INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    event_type   TEXT NOT NULL CHECK (event_type IN ('arrived', 'left')),
+    event_at     TEXT NOT NULL,
     duration_sec INTEGER,
-    done_count  INTEGER,
+    done_count   INTEGER,
     active_count INTEGER,
-    video_file  TEXT
+    video_file   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS video_blobs (
+    filename     TEXT PRIMARY KEY,
+    content_type TEXT NOT NULL,
+    data         {blob_type} NOT NULL,
+    created_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_orders_created   ON orders(created_at);
@@ -115,38 +139,179 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _pg_sql(sql: str) -> str:
+    out = []
+    idx = 0
+    in_quote = False
+    for ch in sql:
+        if ch == "'":
+            in_quote = not in_quote
+            out.append(ch)
+        elif ch == "?" and not in_quote:
+            idx += 1
+            out.append(f"${idx}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _parse_pg_rowcount(status: str) -> int:
+    if not status:
+        return 0
+    parts = status.rsplit(" ", 1)
+    if len(parts) == 2 and parts[1].isdigit():
+        return int(parts[1])
+    return 0
+
+
 class Database:
-    def __init__(self, path: str, upload_dir: str):
+    def __init__(self, path: str, upload_dir: str, database_url: str = ""):
         self.path = path
         self.upload_dir = upload_dir
+        self.database_url = (database_url or "").strip()
+        self._is_pg = bool(self.database_url)
         self._conn = None
+        self._pool = None
+        self._pool_loop = None
+        self._pg_schema_ready = False
 
     async def connect(self) -> None:
+        if self._is_pg:
+            await self._ensure_pg_pool()
+            return
         db_dir = os.path.dirname(self.path)
         if db_dir:
             os.makedirs(db_dir, exist_ok=True)
+        os.makedirs(self.upload_dir, exist_ok=True)
         self._conn = await aiosqlite.connect(self.path)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA foreign_keys = ON")
         await self._conn.execute("PRAGMA journal_mode = WAL")
-        await self._conn.executescript(SCHEMA)
+        await self._conn.executescript(_schema_sql(False))
         await self._conn.commit()
 
+    async def _ensure_pg_pool(self):
+        if asyncpg is None:
+            raise RuntimeError("asyncpg kutubxonasi o'rnatilmagan")
+        loop = asyncio.get_running_loop()
+        if self._pool is not None and self._pool_loop is loop:
+            return self._pool
+        if self._pool is not None:
+            try:
+                await self._pool.close()
+            except Exception:
+                pass
+            self._pool = None
+        self._pool = await asyncpg.create_pool(
+            dsn=self.database_url,
+            min_size=1,
+            max_size=5,
+            statement_cache_size=0,
+        )
+        self._pool_loop = loop
+        if not self._pg_schema_ready:
+            schema = _schema_sql(True)
+            async with self._pool.acquire() as conn:
+                for stmt in (s.strip() for s in schema.split(";") if s.strip()):
+                    await conn.execute(stmt)
+            self._pg_schema_ready = True
+        return self._pool
+
+    async def ensure_ready(self) -> None:
+        if self._is_pg:
+            await self._ensure_pg_pool()
+        elif self._conn is None:
+            await self.connect()
+
     async def close(self) -> None:
-        if self._conn:
+        if self._is_pg and self._pool is not None:
+            await self._pool.close()
+            self._pool = None
+            self._pool_loop = None
+        elif self._conn is not None:
             await self._conn.close()
+            self._conn = None
 
     async def _one(self, sql: str, params=()):
+        await self.ensure_ready()
+        if self._is_pg:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow(_pg_sql(sql), *params)
+                return dict(row) if row else None
         cur = await self._conn.execute(sql, params)
         row = await cur.fetchone()
         await cur.close()
         return dict(row) if row else None
 
     async def _all(self, sql: str, params=()):
+        await self.ensure_ready()
+        if self._is_pg:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(_pg_sql(sql), *params)
+                return [dict(r) for r in rows]
         cur = await self._conn.execute(sql, params)
         rows = await cur.fetchall()
         await cur.close()
         return [dict(r) for r in rows]
+
+    async def _exec(self, sql: str, params=(), commit: bool = True) -> int:
+        await self.ensure_ready()
+        if self._is_pg:
+            async with self._pool.acquire() as conn:
+                status = await conn.execute(_pg_sql(sql), *params)
+                return _parse_pg_rowcount(status)
+        cur = await self._conn.execute(sql, params)
+        if commit:
+            await self._conn.commit()
+        return cur.rowcount
+
+    async def _insert_id(self, sql: str, params=(), commit: bool = True) -> int:
+        await self.ensure_ready()
+        if self._is_pg:
+            async with self._pool.acquire() as conn:
+                return int(await conn.fetchval(_pg_sql(sql + " RETURNING id"), *params))
+        cur = await self._conn.execute(sql, params)
+        if commit:
+            await self._conn.commit()
+        return int(cur.lastrowid)
+
+    async def _commit(self) -> None:
+        if not self._is_pg and self._conn is not None:
+            await self._conn.commit()
+
+    # ---------- videolar (disk yoki PostgreSQL video_blobs) ----------
+    async def save_video(self, filename: str, content_type: str, data: bytes) -> None:
+        base = os.path.basename(filename)
+        if self._is_pg:
+            await self._exec(
+                "INSERT INTO video_blobs (filename, content_type, data, created_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (filename) DO UPDATE SET content_type = excluded.content_type, data = excluded.data",
+                (base, content_type or "video/webm", data, utcnow()),
+            )
+            return
+        os.makedirs(self.upload_dir, exist_ok=True)
+        fpath = os.path.join(self.upload_dir, base)
+        with open(fpath, "wb") as f:
+            f.write(data)
+
+    async def read_video(self, filename: str):
+        base = os.path.basename(filename)
+        if self._is_pg:
+            row = await self._one(
+                "SELECT content_type, data FROM video_blobs WHERE filename = ?",
+                (base,),
+            )
+            if not row:
+                return None
+            return bytes(row["data"]), row["content_type"] or "video/webm"
+        fpath = os.path.join(self.upload_dir, base)
+        if not os.path.isfile(fpath):
+            return None
+        ext = os.path.splitext(base)[1].lower()
+        ctype = "video/mp4" if ext in (".mp4", ".m4v", ".mov") else "video/webm"
+        with open(fpath, "rb") as f:
+            return f.read(), ctype
 
     # ---------- ishchilar (login/parol bilan) ----------
     async def add_worker(self, full_name: str, specialty: str, login: str, password: str, phone: str | None = None):
@@ -157,23 +322,20 @@ class Database:
         if existing:
             if existing["is_active"]:
                 return None
-            await self._conn.execute(
+            await self._exec(
                 "UPDATE workers SET full_name = ?, specialty = ?, phone = ?, login = ?, password_hash = ?, is_active = 1 "
                 "WHERE id = ?",
                 (full_name, specialty, phone, login_clean, pw_hash, existing["id"]),
             )
-            await self._conn.commit()
             return existing["id"]
 
         try:
-            cur = await self._conn.execute(
+            return await self._insert_id(
                 "INSERT INTO workers (full_name, specialty, phone, login, login_key, password_hash, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (full_name, specialty, phone, login_clean, login_key, pw_hash, utcnow()),
             )
-            await self._conn.commit()
-            return cur.lastrowid
-        except sqlite3.IntegrityError:
+        except (sqlite3.IntegrityError, *PG_UNIQUE_EXC):
             return None
 
     async def authenticate_worker(self, login: str, password: str):
@@ -230,34 +392,30 @@ class Database:
             return False
         try:
             set_clause = ", ".join(f"{k} = ?" for k in updates)
-            cur = await self._conn.execute(
+            rc = await self._exec(
                 f"UPDATE workers SET {set_clause} WHERE id = ? AND is_active = 1",
                 (*updates.values(), worker_id),
             )
-            await self._conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.IntegrityError:
+            return rc > 0
+        except (sqlite3.IntegrityError, *PG_UNIQUE_EXC):
             return False
 
     async def deactivate_worker(self, worker_id: int) -> bool:
-        cur = await self._conn.execute(
+        rc = await self._exec(
             "UPDATE workers SET is_active = 0 WHERE id = ? AND is_active = 1",
             (worker_id,),
         )
-        await self._conn.commit()
-        return cur.rowcount > 0
+        return rc > 0
 
     # ---------- xizmatlar ----------
     async def add_service(self, name_uz: str, name_ru: str, price: int, currency: str):
         try:
-            cur = await self._conn.execute(
+            return await self._insert_id(
                 "INSERT INTO services (name, name_key, name_uz, name_ru, price, currency, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (name_uz, name_uz.casefold(), name_uz, name_ru, price, currency, utcnow()),
             )
-            await self._conn.commit()
-            return cur.lastrowid
-        except sqlite3.IntegrityError:
+        except (sqlite3.IntegrityError, *PG_UNIQUE_EXC):
             return None
 
     async def list_services(self):
@@ -273,22 +431,20 @@ class Database:
             return False
         try:
             set_clause = ", ".join(f"{k} = ?" for k in updates)
-            cur = await self._conn.execute(
+            rc = await self._exec(
                 f"UPDATE services SET {set_clause} WHERE id = ? AND is_active = 1",
                 (*updates.values(), service_id),
             )
-            await self._conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.IntegrityError:
+            return rc > 0
+        except (sqlite3.IntegrityError, *PG_UNIQUE_EXC):
             return False
 
     async def deactivate_service(self, service_id: int) -> bool:
-        cur = await self._conn.execute(
+        rc = await self._exec(
             "UPDATE services SET is_active = 0 WHERE id = ? AND is_active = 1",
             (service_id,),
         )
-        await self._conn.commit()
-        return cur.rowcount > 0
+        return rc > 0
 
     # ---------- mashinalar, navbat va biriktirish ----------
     async def create_car_order(self, car_plate: str, service_ids: list, custom_services: list):
@@ -308,18 +464,19 @@ class Database:
         if not items_to_insert:
             return None
 
-        cur = await self._conn.execute(
+        order_id = await self._insert_id(
             "INSERT INTO orders (car_plate, status, created_at) VALUES (?, 'new', ?)",
             (car_plate, utcnow()),
+            commit=False,
         )
-        order_id = cur.lastrowid
         for service_id, service_name, price, currency in items_to_insert:
-            await self._conn.execute(
+            await self._exec(
                 "INSERT INTO order_items (order_id, service_id, worker_id, service_name, price, currency, status) "
                 "VALUES (?, ?, NULL, ?, ?, ?, 'in_progress')",
                 (order_id, service_id, service_name, price, currency),
+                commit=False,
             )
-        await self._conn.commit()
+        await self._commit()
         return await self.get_order_full(order_id)
 
     async def get_order(self, order_id: int):
@@ -353,6 +510,7 @@ class Database:
             "ORDER BY o.created_at ASC, o.id ASC"
         )
         for order in orders:
+            order["is_repairing"] = bool(order["is_repairing"])
             order["items"] = await self._all(
                 "SELECT oi.*, w.full_name AS worker_name, s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
                 "FROM order_items oi "
@@ -366,12 +524,13 @@ class Database:
     async def assign_order_items_to_worker(self, order_id: int, worker_id: int, item_ids: list) -> list:
         assigned = []
         for item_id in item_ids:
-            cur = await self._conn.execute(
+            rc = await self._exec(
                 "UPDATE order_items SET worker_id = ?, worker_reported_done = 0 "
                 "WHERE id = ? AND order_id = ? AND worker_id IS NULL AND status = 'in_progress'",
                 (worker_id, item_id, order_id),
+                commit=False,
             )
-            if cur.rowcount > 0:
+            if rc > 0:
                 row = await self._one(
                     "SELECT oi.*, s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
                     "FROM order_items oi LEFT JOIN services s ON s.id = oi.service_id "
@@ -381,11 +540,12 @@ class Database:
                 if row:
                     assigned.append(row)
         if assigned:
-            await self._conn.execute(
+            await self._exec(
                 "UPDATE orders SET status = 'in_progress' WHERE id = ? AND status = 'new'",
                 (order_id,),
+                commit=False,
             )
-        await self._conn.commit()
+        await self._commit()
         return assigned
 
     async def list_repairing_orders_with_items(self):
@@ -433,11 +593,10 @@ class Database:
             return None
         if item.get("worker_reported_done"):
             return {**item, "already_reported": True}
-        await self._conn.execute(
+        await self._exec(
             "UPDATE order_items SET worker_reported_done = 1 WHERE id = ?",
             (item_id,),
         )
-        await self._conn.commit()
         return {**item, "worker_reported_done": 1, "already_reported": False}
 
     async def confirm_order_item_done(self, item_id: int):
@@ -452,12 +611,13 @@ class Database:
         if not item:
             return None
         now = utcnow()
-        await self._conn.execute(
+        await self._exec(
             "UPDATE order_items SET status = 'done', finished_at = ? WHERE id = ?",
             (now, item_id),
+            commit=False,
         )
         completed_order = await self._finalize_order_if_all_done(item["order_id"], now)
-        await self._conn.commit()
+        await self._commit()
         item["completed_order"] = completed_order
         return item
 
@@ -468,9 +628,10 @@ class Database:
         )
         if not pending or pending["c"] > 0:
             return False
-        await self._conn.execute(
+        await self._exec(
             "UPDATE orders SET status = 'done', finished_at = ? WHERE id = ?",
             (now, order_id),
+            commit=False,
         )
         existing = await self._one("SELECT id FROM payments WHERE order_id = ? LIMIT 1", (order_id,))
         if not existing:
@@ -479,28 +640,27 @@ class Database:
                 (order_id,),
             )
             for total in totals:
-                await self._conn.execute(
+                await self._exec(
                     "INSERT INTO payments (order_id, amount, currency, created_at) VALUES (?, ?, ?, ?)",
                     (order_id, total["total"], total["currency"], now),
+                    commit=False,
                 )
         return True
 
     async def update_order_plate(self, order_id: int, car_plate: str) -> bool:
-        cur = await self._conn.execute(
+        rc = await self._exec(
             "UPDATE orders SET car_plate = ? WHERE id = ? AND status IN ('new', 'in_progress')",
             (car_plate, order_id),
         )
-        await self._conn.commit()
-        return cur.rowcount > 0
+        return rc > 0
 
     async def update_order_item_price(self, item_id: int, order_id: int, price: int, currency: str) -> bool:
-        cur = await self._conn.execute(
+        rc = await self._exec(
             "UPDATE order_items SET price = ?, currency = ? "
             "WHERE id = ? AND order_id = ? AND status = 'in_progress'",
             (price, currency, item_id, order_id),
         )
-        await self._conn.commit()
-        return cur.rowcount > 0
+        return rc > 0
 
     async def delete_order_item(self, item_id: int, order_id: int) -> str:
         item = await self._one(
@@ -512,9 +672,9 @@ class Database:
         cnt = await self._one("SELECT COUNT(*) AS c FROM order_items WHERE order_id = ?", (order_id,))
         if cnt and cnt["c"] <= 1:
             return "last"
-        await self._conn.execute("DELETE FROM order_items WHERE id = ?", (item_id,))
+        await self._exec("DELETE FROM order_items WHERE id = ?", (item_id,), commit=False)
         await self._finalize_order_if_all_done(order_id, utcnow())
-        await self._conn.commit()
+        await self._commit()
         return "ok"
 
     async def add_items_to_order(self, order_id: int, service_ids: list, custom_services: list) -> int:
@@ -539,21 +699,21 @@ class Database:
         if not items_to_insert:
             return 0
         for service_id, service_name, price, currency in items_to_insert:
-            await self._conn.execute(
+            await self._exec(
                 "INSERT INTO order_items (order_id, service_id, worker_id, service_name, price, currency, status) "
                 "VALUES (?, ?, NULL, ?, ?, ?, 'in_progress')",
                 (order_id, service_id, service_name, price, currency),
+                commit=False,
             )
-        await self._conn.commit()
+        await self._commit()
         return len(items_to_insert)
 
     async def delete_order(self, order_id: int) -> bool:
-        cur = await self._conn.execute(
+        rc = await self._exec(
             "DELETE FROM orders WHERE id = ? AND status IN ('new', 'in_progress')",
             (order_id,),
         )
-        await self._conn.commit()
-        return cur.rowcount > 0
+        return rc > 0
 
     # ---------- ishchi keldi-ketdi (video bilan) ----------
     async def is_worker_at_work(self, worker_id: int, tz) -> bool:
@@ -571,15 +731,17 @@ class Database:
 
     async def record_worker_arrival(self, worker_id: int, video_file: str | None = None) -> str:
         now = utcnow()
-        await self._conn.execute(
+        await self._exec(
             "INSERT INTO worker_shifts (worker_id, arrived_at, arrived_video) VALUES (?, ?, ?)",
             (worker_id, now, video_file),
+            commit=False,
         )
-        await self._conn.execute(
+        await self._exec(
             "INSERT INTO attendance_events (worker_id, event_type, event_at, video_file) VALUES (?, 'arrived', ?, ?)",
             (worker_id, now, video_file),
+            commit=False,
         )
-        await self._conn.commit()
+        await self._commit()
         return now
 
     async def record_worker_leave(self, worker_id: int, video_file: str | None = None) -> dict:
@@ -590,9 +752,10 @@ class Database:
         )
         duration_sec = 0
         if shift:
-            await self._conn.execute(
+            await self._exec(
                 "UPDATE worker_shifts SET left_at = ?, left_video = ? WHERE worker_id = ? AND left_at IS NULL",
                 (now, video_file, worker_id),
+                commit=False,
             )
             a_dt = datetime.strptime(shift["arrived_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
             l_dt = datetime.strptime(now, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
@@ -613,12 +776,13 @@ class Database:
         )
         done_count = done_row["c"] if done_row else 0
         active_count = active_row["c"] if active_row else 0
-        await self._conn.execute(
+        await self._exec(
             "INSERT INTO attendance_events (worker_id, event_type, event_at, duration_sec, done_count, active_count, video_file) "
             "VALUES (?, 'left', ?, ?, ?, ?, ?)",
             (worker_id, now, duration_sec, done_count, active_count, video_file),
+            commit=False,
         )
-        await self._conn.commit()
+        await self._commit()
         return {
             "arrived_at": shift["arrived_at"] if shift else None,
             "left_at": now,
@@ -645,10 +809,9 @@ class Database:
             "SELECT id, video_file FROM attendance_events WHERE event_at < ?",
             (cutoff_utc,),
         )
-        expired_files = {ev["video_file"] for ev in expired_events if ev.get("video_file")}
-        ev_cur = await self._conn.execute("DELETE FROM attendance_events WHERE event_at < ?", (cutoff_utc,))
-        await self._conn.commit()
-        if ev_cur.rowcount > 0:
+        expired_files = {os.path.basename(ev["video_file"]) for ev in expired_events if ev.get("video_file")}
+        events_deleted = await self._exec("DELETE FROM attendance_events WHERE event_at < ?", (cutoff_utc,))
+        if not self._is_pg and events_deleted > 0:
             await self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
         active_event_rows = await self._all("SELECT video_file FROM attendance_events WHERE video_file IS NOT NULL")
@@ -666,34 +829,68 @@ class Database:
                 still_needed.add(os.path.basename(row["left_video"]))
 
         videos_removed = 0
-        for fname in expired_files:
-            base = os.path.basename(fname)
-            if base in still_needed:
-                continue
-            fpath = os.path.join(self.upload_dir, base)
-            if os.path.isfile(fpath):
-                try:
-                    os.remove(fpath)
-                    videos_removed += 1
-                except OSError:
-                    pass
-
-        # Har ehtimolga qarshi diskda qolib ketgan egasiz eski videolarni ham tozalash
-        if os.path.isdir(self.upload_dir):
-            now_ts = time.time()
-            for entry in os.scandir(self.upload_dir):
-                if not entry.is_file():
+        if self._is_pg:
+            videos_removed += await self._exec(
+                "DELETE FROM video_blobs WHERE created_at < ?",
+                (cutoff_utc,),
+            )
+            for fname in expired_files:
+                if fname not in still_needed:
+                    videos_removed += await self._exec(
+                        "DELETE FROM video_blobs WHERE filename = ?",
+                        (fname,),
+                    )
+        else:
+            for base in expired_files:
+                if base in still_needed:
                     continue
-                if entry.name in still_needed:
-                    continue
-                try:
-                    if now_ts - entry.stat().st_mtime >= 3600:
-                        os.remove(entry.path)
+                fpath = os.path.join(self.upload_dir, base)
+                if os.path.isfile(fpath):
+                    try:
+                        os.remove(fpath)
                         videos_removed += 1
-                except OSError:
-                    pass
+                    except OSError:
+                        pass
 
-        return {"events_deleted": ev_cur.rowcount, "videos_removed": videos_removed}
+            if os.path.isdir(self.upload_dir):
+                now_ts = time.time()
+                for entry in os.scandir(self.upload_dir):
+                    if not entry.is_file() or entry.name in still_needed:
+                        continue
+                    try:
+                        if now_ts - entry.stat().st_mtime >= 3600:
+                            os.remove(entry.path)
+                            videos_removed += 1
+                    except OSError:
+                        pass
+
+        return {"events_deleted": events_deleted, "videos_removed": videos_removed}
+
+    async def _get_meta(self, key: str) -> str | None:
+        row = await self._one("SELECT value FROM app_meta WHERE key = ?", (key,))
+        return row["value"] if row else None
+
+    async def _set_meta(self, key: str, value: str) -> None:
+        await self._exec(
+            "INSERT INTO app_meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+    async def maybe_run_periodic_cleanup(self, tz) -> None:
+        """Serverless muhitda ham har kuni tungi va 1 soatlik 2-kunlik video tozalashni ta'minlaydi."""
+        today_str = datetime.now(tz).strftime("%Y-%m-%d")
+        last_day = await self._get_meta("last_cleanup_date")
+        now_ts = time.time()
+        if last_day != today_str:
+            await self.cleanup_old_data(tz)
+            await self._set_meta("last_cleanup_date", today_str)
+            await self._set_meta("last_video_cleanup_ts", str(int(now_ts)))
+            return
+        last_vid_raw = await self._get_meta("last_video_cleanup_ts")
+        if not last_vid_raw or (now_ts - int(last_vid_raw)) >= 3600:
+            await self.cleanup_expired_videos(max_age_days=2)
+            await self._set_meta("last_video_cleanup_ts", str(int(now_ts)))
 
     # ---------- tozalash va hisobotlar ----------
     async def cleanup_old_data(self, tz) -> dict:
@@ -728,7 +925,11 @@ class Database:
                 secs = max(0, int((l_dt - a_dt).total_seconds()))
             add_worker_stat(shift["worker_id"], to_local_date(shift["arrived_at"]), came=1, worked_seconds=secs)
 
-        shifts_cur = await self._conn.execute("DELETE FROM worker_shifts WHERE arrived_at < ?", (today_start_utc,))
+        shifts_deleted = await self._exec(
+            "DELETE FROM worker_shifts WHERE arrived_at < ?",
+            (today_start_utc,),
+            commit=False,
+        )
 
         old_orders = await self._all(
             "SELECT * FROM orders "
@@ -783,7 +984,7 @@ class Database:
                     add_stat(p_date, uzs=pay["amount"])
 
         for date_str, (arrived, done, rub, uzs) in stats_delta.items():
-            await self._conn.execute(
+            await self._exec(
                 "INSERT INTO daily_stats (stat_date, arrived, done, rub_total, uzs_total) "
                 "VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(stat_date) DO UPDATE SET "
@@ -792,39 +993,46 @@ class Database:
                 "rub_total = daily_stats.rub_total + excluded.rub_total, "
                 "uzs_total = daily_stats.uzs_total + excluded.uzs_total",
                 (date_str, arrived, done, rub, uzs),
+                commit=False,
             )
 
         month_start_date = today_start_local.strftime("%Y-%m-01")
+        max_fn = "GREATEST" if self._is_pg else "MAX"
         for (wid, date_str), (came, worked_seconds, cars_done, rub, uzs) in worker_delta.items():
             if date_str < month_start_date:
                 continue
-            await self._conn.execute(
-                "INSERT INTO worker_daily_stats "
-                "(worker_id, stat_date, came, worked_seconds, cars_done, rub_total, uzs_total) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(worker_id, stat_date) DO UPDATE SET "
-                "came = MAX(worker_daily_stats.came, excluded.came), "
-                "worked_seconds = worker_daily_stats.worked_seconds + excluded.worked_seconds, "
-                "cars_done = worker_daily_stats.cars_done + excluded.cars_done, "
-                "rub_total = worker_daily_stats.rub_total + excluded.rub_total, "
-                "uzs_total = worker_daily_stats.uzs_total + excluded.uzs_total",
+            await self._exec(
+                f"INSERT INTO worker_daily_stats "
+                f"(worker_id, stat_date, came, worked_seconds, cars_done, rub_total, uzs_total) "
+                f"VALUES (?, ?, ?, ?, ?, ?, ?) "
+                f"ON CONFLICT(worker_id, stat_date) DO UPDATE SET "
+                f"came = {max_fn}(worker_daily_stats.came, excluded.came), "
+                f"worked_seconds = worker_daily_stats.worked_seconds + excluded.worked_seconds, "
+                f"cars_done = worker_daily_stats.cars_done + excluded.cars_done, "
+                f"rub_total = worker_daily_stats.rub_total + excluded.rub_total, "
+                f"uzs_total = worker_daily_stats.uzs_total + excluded.uzs_total",
                 (wid, date_str, came, worked_seconds, cars_done, rub, uzs),
+                commit=False,
             )
 
-        wds_cur = await self._conn.execute("DELETE FROM worker_daily_stats WHERE stat_date < ?", (month_start_date,))
+        wds_deleted = await self._exec(
+            "DELETE FROM worker_daily_stats WHERE stat_date < ?",
+            (month_start_date,),
+            commit=False,
+        )
         for order_id in old_order_ids:
-            await self._conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
+            await self._exec("DELETE FROM orders WHERE id = ?", (order_id,), commit=False)
 
-        await self._conn.commit()
-        if shifts_cur.rowcount > 0 or old_order_ids or wds_cur.rowcount > 0:
+        await self._commit()
+        if not self._is_pg and (shifts_deleted > 0 or old_order_ids or wds_deleted > 0):
             await self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
         vid_res = await self.cleanup_expired_videos(max_age_days=2)
 
         return {
-            "shifts_deleted": shifts_cur.rowcount,
+            "shifts_deleted": shifts_deleted,
             "orders_archived": len(old_order_ids),
-            "worker_stats_cleared": wds_cur.rowcount,
+            "worker_stats_cleared": wds_deleted,
             "events_deleted": vid_res["events_deleted"],
             "videos_removed": vid_res["videos_removed"],
         }
@@ -909,9 +1117,9 @@ class Database:
             "WHERE created_at >= ? AND created_at < ? GROUP BY currency ORDER BY currency",
             (start_utc, end_utc),
         )
-        arrived_total = arrived["c"]
-        done_total = done["c"]
-        income_map = {r["currency"]: r["total"] for r in income}
+        arrived_total = int(arrived["c"]) if arrived else 0
+        done_total = int(done["c"]) if done else 0
+        income_map = {r["currency"]: int(r["total"]) for r in income}
 
         if start_utc <= "1970-01-02" and end_utc >= "2999-01-01":
             archived = await self._one(
@@ -930,12 +1138,12 @@ class Database:
             )
 
         if archived:
-            arrived_total += archived["a"]
-            done_total += archived["d"]
+            arrived_total += int(archived["a"])
+            done_total += int(archived["d"])
             if archived["rub"]:
-                income_map["RUB"] = income_map.get("RUB", 0) + archived["rub"]
+                income_map["RUB"] = income_map.get("RUB", 0) + int(archived["rub"])
             if archived["uzs"]:
-                income_map["UZS"] = income_map.get("UZS", 0) + archived["uzs"]
+                income_map["UZS"] = income_map.get("UZS", 0) + int(archived["uzs"])
 
         income_list = [{"currency": c, "total": t} for c, t in sorted(income_map.items()) if t > 0]
         return {"arrived": arrived_total, "done": done_total, "income": income_list}

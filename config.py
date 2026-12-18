@@ -5,25 +5,39 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 
 
+def _normalize_pg_url(url: str) -> str:
+    url = (url or "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
+
+
 @dataclass(frozen=True)
 class Config:
     admin_login: str
     admin_password: str
     session_secret: str
     tz: ZoneInfo
+    database_url: str
     db_path: str
     host: str
     port: int
     upload_dir: str
+    is_vercel: bool
+    cron_secret: str
 
 
 def load_config() -> Config:
     load_dotenv()
 
-    admin_login = os.getenv("ADMIN_LOGIN", "admin").strip()
+    admin_login = os.getenv("ADMIN_LOGIN", "admin").strip() or "admin"
     admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
-    if not admin_login or not admin_password:
-        raise SystemExit("XATO: ADMIN_LOGIN va ADMIN_PASSWORD environment variable (yoki .env) ko'rsatilishi kerak.")
+    if not admin_password:
+        # Vercel preview/health check yiqilmasligi uchun faqat ogohlantiramiz yoki env bo'lmasa default bermaymiz
+        if os.getenv("VERCEL"):
+            admin_password = ""
+        else:
+            raise SystemExit("XATO: ADMIN_LOGIN va ADMIN_PASSWORD environment variable (yoki .env) ko'rsatilishi kerak.")
 
     session_secret = os.getenv("SESSION_SECRET", "").strip()
     if not session_secret:
@@ -33,26 +47,45 @@ def load_config() -> Config:
     try:
         tz = ZoneInfo(tz_name)
     except Exception:
-        raise SystemExit(f"XATO: noto'g'ri TIMEZONE: {tz_name}")
+        tz = ZoneInfo("Asia/Tashkent")
+
+    is_vercel = bool(os.getenv("VERCEL"))
+    database_url = _normalize_pg_url(
+        os.getenv("DATABASE_URL")
+        or os.getenv("POSTGRES_URL")
+        or os.getenv("POSTGRES_PRISMA_URL")
+        or ""
+    )
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    db_path = os.getenv("DB_PATH", "data/autoservice.db").strip() or "data/autoservice.db"
-    if not os.path.isabs(db_path):
-        db_path = os.path.join(base_dir, db_path)
+    if is_vercel:
+        db_path = os.getenv("DB_PATH", "/tmp/autoservice.db").strip() or "/tmp/autoservice.db"
+        upload_dir = "/tmp/autoservice_videos"
+    else:
+        db_path = os.getenv("DB_PATH", "data/autoservice.db").strip() or "data/autoservice.db"
+        if not os.path.isabs(db_path):
+            db_path = os.path.join(base_dir, db_path)
+        upload_dir = os.path.join(base_dir, "uploads", "videos")
 
-    upload_dir = os.path.join(base_dir, "uploads", "videos")
-    os.makedirs(upload_dir, exist_ok=True)
+    if not database_url:
+        os.makedirs(upload_dir, exist_ok=True)
+        if os.path.dirname(db_path):
+            os.makedirs(os.path.dirname(db_path), exist_ok=True)
 
     port = int(os.getenv("PORT", "8080"))
     host = os.getenv("HOST", "0.0.0.0").strip() or "0.0.0.0"
+    cron_secret = os.getenv("CRON_SECRET", "").strip()
 
     return Config(
         admin_login=admin_login,
         admin_password=admin_password,
         session_secret=session_secret,
         tz=tz,
+        database_url=database_url,
         db_path=db_path,
         host=host,
         port=port,
         upload_dir=upload_dir,
+        is_vercel=is_vercel,
+        cron_secret=cron_secret,
     )

@@ -121,6 +121,9 @@
         must_check_in: "Сначала нажмите «Я пришёл в мастерскую» и отправьте видео.",
         video_required: "Пожалуйста, запишите или выберите видео.",
         already_reported: "Вы уже сообщили администратору о готовности.",
+        video_too_large: "Видео слишком большое (макс. 4 МБ). Сделайте запись покороче.",
+        database_not_configured: "Подключите PostgreSQL (Neon / Supabase) в Vercel Storage и добавьте POSTGRES_URL.",
+        admin_password_not_configured: "В настройках Vercel задайте ADMIN_LOGIN и ADMIN_PASSWORD.",
       },
       msg_car_accepted: "Машина принята в очередь!",
       msg_assigned: "Работа назначена мастеру!",
@@ -244,6 +247,9 @@
         must_check_in: "Avval «Men ishxonaga keldim» tugmasini bosib video yuboring.",
         video_required: "Iltimos, video yozing yoki tanlang.",
         already_reported: "Bu ish tugatilgani haqida allaqachon yuborilgan.",
+        video_too_large: "Video hajmi juda katta (maks. 4 MB). Qisqaroq yozib yuboring.",
+        database_not_configured: "Vercel Storage bo'limida bepul PostgreSQL (Neon / Supabase) ulang.",
+        admin_password_not_configured: "Vercel Environment Variables da ADMIN_LOGIN va ADMIN_PASSWORD kiriting.",
       },
       msg_car_accepted: "Mashina navbatga qo'shildi!",
       msg_assigned: "Ish ustaga biriktirildi!",
@@ -269,6 +275,7 @@
     intakePlate: "",
     modalOpen: false,
     pollTimer: null,
+    setupError: "",
   };
 
   const $app = document.getElementById("app");
@@ -369,6 +376,10 @@
   }
 
   function closeModal() {
+    if (window.__recAutoStopTimer) {
+      clearTimeout(window.__recAutoStopTimer);
+      window.__recAutoStopTimer = null;
+    }
     if (window.__activeCameraStream) {
       window.__activeCameraStream.getTracks().forEach((tr) => tr.stop());
       window.__activeCameraStream = null;
@@ -409,6 +420,7 @@
       const me = await api("/api/me");
       state.user = me.user;
       state.presetPrices = me.preset_prices || [];
+      state.setupError = me.setup_error || "";
       if (state.user) {
         await refreshRoleData();
         startPolling();
@@ -469,6 +481,9 @@
 
   // ============ LOGIN ============
   function renderLogin() {
+    const setupWarn = state.setupError
+      ? `<div class="card card-alert" style="margin-bottom:14px;font-size:13px">${esc(errText(state.setupError))}</div>`
+      : "";
     $app.innerHTML = `
       <div class="login-wrap">
         <div class="login-top-lang">
@@ -480,6 +495,7 @@
             <h1>${esc(t("brand"))}</h1>
             <p>${esc(t("login_sub"))}</p>
           </div>
+          ${setupWarn}
           <div class="field">
             <label>${esc(t("login_label"))}</label>
             <input class="input" type="text" id="login-input" autocomplete="username" placeholder="${esc(t("login_ph"))}" required />
@@ -658,7 +674,10 @@
 
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true });
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 360 }, height: { ideal: 360 }, frameRate: { ideal: 20 } },
+            audio: true,
+          });
           window.__activeCameraStream = stream;
           preview.srcObject = stream;
         } catch (_) {
@@ -675,18 +694,32 @@
         if (!isRecording) {
           chunks = [];
           try {
-            recorder = new MediaRecorder(stream);
+            try {
+              recorder = new MediaRecorder(stream, { videoBitsPerSecond: 320000, audioBitsPerSecond: 48000 });
+            } catch (_) {
+              recorder = new MediaRecorder(stream);
+            }
           } catch (_) {
             statusEl.textContent = t("camera_unavailable");
             return;
           }
           recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
           recorder.onstop = () => {
+            if (window.__recAutoStopTimer) {
+              clearTimeout(window.__recAutoStopTimer);
+              window.__recAutoStopTimer = null;
+            }
             const mime = recorder.mimeType || "video/webm";
             const blob = new Blob(chunks, { type: mime });
             uploadBlob(blob, mime.includes("mp4") ? "video.mp4" : "video.webm");
           };
           recorder.start();
+          window.__recAutoStopTimer = setTimeout(() => {
+            if (recorder && recorder.state === "recording") {
+              recorder.stop();
+              isRecording = false;
+            }
+          }, 20000);
           isRecording = true;
           recBtn.textContent = t("stop_send_rec");
           recBtn.classList.remove("btn-primary");
