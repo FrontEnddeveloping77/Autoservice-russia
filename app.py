@@ -663,6 +663,9 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.get("/favicon.ico")
     async def favicon():
+        logo = os.path.join(STATIC_DIR, "logo.jpg")
+        if os.path.isfile(logo):
+            return FileResponse(logo, media_type="image/jpeg")
         return Response(status_code=204)
 
     return app

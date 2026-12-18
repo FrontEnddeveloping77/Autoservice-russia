@@ -17,7 +17,7 @@
     },
     {
       "src": "/favicon.ico",
-      "dest": "/api/index.py"
+      "dest": "/public/static/logo.jpg"
     },
     {
       "src": "/static/(.*)",

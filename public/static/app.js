@@ -2,10 +2,7 @@
   "use strict";
 
   const BRAND_LOGO_SVG = `
-    <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <circle cx="50" cy="50" r="46" fill="#0b0d12" stroke="#ffd000" stroke-width="5"/>
-      <path d="M50 15 C30 15 16 30 16 50 C16 70 30 85 50 85 C63 85 74 79 80 69 L68 63 C63 70 57 73 50 73 C38 73 29 64 29 55 L74 55 L77 45 L29 45 C31 35 39 27 50 27 C58 27 64 30 68 37 L80 31 C74 21 63 15 50 15 Z" fill="#ffd000"/>
-    </svg>
+    <img src="/static/logo.jpg" alt="Эконом Автосервис" />
   `;
 
   const I18N = {
