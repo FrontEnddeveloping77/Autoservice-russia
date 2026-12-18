@@ -50,12 +50,18 @@ def load_config() -> Config:
         tz = ZoneInfo("Asia/Tashkent")
 
     is_vercel = bool(os.getenv("VERCEL"))
-    database_url = _normalize_pg_url(
+    raw_db_url = (
         os.getenv("DATABASE_URL")
         or os.getenv("POSTGRES_URL")
         or os.getenv("POSTGRES_PRISMA_URL")
         or ""
     )
+    if not raw_db_url:
+        for k, v in os.environ.items():
+            if (k.endswith("_DATABASE_URL") or k.endswith("_POSTGRES_URL")) and v.strip().startswith(("postgres://", "postgresql://")):
+                raw_db_url = v
+                break
+    database_url = _normalize_pg_url(raw_db_url)
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
     if is_vercel:
