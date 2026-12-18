@@ -843,7 +843,6 @@
             ${ad.services.map((s) => `
               <button type="button" class="pick-btn ${state.intakeSelectedIds.has(s.id) ? "selected" : ""}" data-sid="${s.id}">
                 <span>${state.intakeSelectedIds.has(s.id) ? "✅ " : ""}${esc(svcName(s))}</span>
-                <span class="pill pill-yellow">${fmtAmt(s.price)} ${esc(curLabel(s.currency))}</span>
               </button>
             `).join("")}
           </div>
@@ -875,7 +874,7 @@
     `;
   }
 
-  function bindAdminIntake() {
+  function bindAdminIntake(ad) {
     const plateEl = document.getElementById("intake-plate");
     plateEl.oninput = () => { state.intakePlate = plateEl.value; };
 
@@ -933,10 +932,16 @@
         return;
       }
 
+      const selectedSvcItems = Array.from(state.intakeSelectedIds).map((sid) => {
+        const svc = ad.services.find((s) => s.id === sid);
+        return svc ? { service_id: svc.id, name: svcName(svc), price: null, currency: "RUB" } : null;
+      }).filter(Boolean);
+      const pendingItems = [...selectedSvcItems, ...state.intakeCustom];
+
       const resolveNextPrice = () => {
-        const nextItem = state.intakeCustom.find((c) => !c.price);
+        const nextItem = pendingItems.find((c) => !c.price);
         if (!nextItem) {
-          submitCarOrder(plate, Array.from(state.intakeSelectedIds), state.intakeCustom);
+          submitCarOrder(plate, [], pendingItems);
           return;
         }
         openPricePickerModal(nextItem.name, (price, currency) => {
@@ -1261,7 +1266,6 @@
             ${ad.services.map((s) => `
               <button type="button" class="pick-btn" data-add-sid="${s.id}">
                 <span>${esc(svcName(s))}</span>
-                <span class="pill pill-yellow">${fmtAmt(s.price)} ${esc(curLabel(s.currency))}</span>
               </button>
             `).join("")}
           </div>
@@ -1288,12 +1292,17 @@
               } catch (err) { toast(errText(err.message), "err"); return; }
             }
             if (!pickedSvc.size && !customList.length) { toast(errText("no_services"), "err"); return; }
+            const selectedItems = Array.from(pickedSvc).map((sid) => {
+              const svc = ad.services.find((s) => s.id === sid);
+              return svc ? { service_id: svc.id, name: svcName(svc), price: null, currency: "RUB" } : null;
+            }).filter(Boolean);
+            const allExtra = [...selectedItems, ...customList];
             const nextStep = () => {
-              const unpriced = customList.find((c) => !c.price);
+              const unpriced = allExtra.find((c) => !c.price);
               if (!unpriced) {
                 api(`/api/admin/orders/${oid}/items`, {
                   method: "POST",
-                  body: JSON.stringify({ service_ids: Array.from(pickedSvc), custom_services: customList }),
+                  body: JSON.stringify({ service_ids: [], custom_services: allExtra }),
                 }).then(async () => {
                   closeModal();
                   toast(t("msg_saved"), "ok");
@@ -1503,7 +1512,6 @@
                 <div style="font-weight:900;font-size:17px">${esc(svcName(s))}</div>
                 <div style="font-size:13px;color:var(--text-muted)">UZ: ${esc(s.name_uz || s.name)} · RU: ${esc(s.name_ru || s.name)}</div>
               </div>
-              <span class="pill pill-yellow">${fmtAmt(s.price)} ${esc(curLabel(s.currency))}</span>
             </div>
             <div class="btn-row" style="margin-top:10px">
               <button type="button" class="btn btn-secondary btn-sm edit-svc-btn" data-sid="${s.id}">✏️ ${esc(t("edit_btn"))}</button>
@@ -1520,29 +1528,17 @@
       openModal(existing ? t("edit_btn") : t("add_service"), `
         <form id="svc-form">
           <div class="field"><label>${esc(t("name_uz"))}</label><input class="input" id="sf-uz" value="${esc(existing ? (existing.name_uz || existing.name) : "")}" required /></div>
-          <div class="field"><label>${esc(t("name_ru"))}</label><input class="input" id="sf-ru" value="${esc(existing ? (existing.name_ru || existing.name) : "")}" required /></div>
-          <div class="field"><label>${esc(t("price_label"))} (${esc(t("rub"))})</label>
-            <div class="price-grid" style="margin-bottom:8px">
-              ${state.presetPrices.slice(0, 8).map((p) => `
-                <button type="button" class="price-btn sf-preset" data-p="${p}">${fmtAmt(p)} ${esc(t("rub"))}</button>
-              `).join("")}
-            </div>
-            <input class="input" type="number" id="sf-price" value="${esc(existing ? existing.price : "")}" required />
-          </div>
+          <div class="field"><label>${esc(t("name_ru"))}</label><input class="input" id="sf-ru" value="${esc(existing ? (existing.name_ru || existing.name) : "")}" /></div>
           <button type="submit" class="btn btn-primary btn-block">${esc(t("save"))}</button>
         </form>
       `, (bodyEl) => {
-        bodyEl.querySelectorAll(".sf-preset").forEach((b) => {
-          b.onclick = () => {
-            bodyEl.querySelector("#sf-price").value = b.dataset.p;
-          };
-        });
         bodyEl.querySelector("#svc-form").onsubmit = async (e) => {
           e.preventDefault();
+          const nameUz = bodyEl.querySelector("#sf-uz").value.trim();
+          const nameRu = bodyEl.querySelector("#sf-ru").value.trim() || nameUz;
           const payload = {
-            name_uz: bodyEl.querySelector("#sf-uz").value,
-            name_ru: bodyEl.querySelector("#sf-ru").value,
-            price: Number(bodyEl.querySelector("#sf-price").value),
+            name_uz: nameUz,
+            name_ru: nameRu,
             currency: "RUB",
           };
           try {

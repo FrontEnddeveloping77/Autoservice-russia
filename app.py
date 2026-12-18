@@ -392,7 +392,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         body = await _json_body(request)
         name_uz = " ".join((body.get("name_uz") or "").split())
         name_ru = " ".join((body.get("name_ru") or name_uz).split())
-        price = parse_price(body.get("price"))
+        price = parse_price(body.get("price")) if body.get("price") is not None else 1
         currency = body.get("currency", "RUB")
 
         if not 2 <= len(name_uz) <= 80 or not 2 <= len(name_ru) <= 80:
@@ -451,9 +451,10 @@ def create_app(config: Config | None = None) -> FastAPI:
             name = " ".join((it.get("name") or "").split())
             price = parse_price(it.get("price"))
             cur = it.get("currency", "RUB")
+            sid = int(it["service_id"]) if it.get("service_id") else None
             if not 2 <= len(name) <= 80 or price is None or cur != "RUB":
                 return None
-            validated.append({"name": name, "price": price, "currency": cur})
+            validated.append({"service_id": sid, "name": name, "price": price, "currency": cur})
         return validated
 
     @app.post("/api/admin/orders/parse-custom")

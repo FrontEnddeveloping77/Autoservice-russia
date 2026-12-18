@@ -459,7 +459,7 @@ class Database:
                     service["currency"],
                 ))
         for custom in custom_services:
-            items_to_insert.append((None, custom["name"], custom["price"], custom["currency"]))
+            items_to_insert.append((custom.get("service_id"), custom["name"], custom["price"], custom["currency"]))
 
         if not items_to_insert:
             return None
@@ -695,7 +695,7 @@ class Database:
                     service["currency"],
                 ))
         for custom in custom_services:
-            items_to_insert.append((None, custom["name"], custom["price"], custom["currency"]))
+            items_to_insert.append((custom.get("service_id"), custom["name"], custom["price"], custom["currency"]))
         if not items_to_insert:
             return 0
         for service_id, service_name, price, currency in items_to_insert:
