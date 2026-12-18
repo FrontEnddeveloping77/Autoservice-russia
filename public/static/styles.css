@@ -131,6 +131,55 @@ html, body {
   gap: 8px;
 }
 
+.mobile-menu-btn {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mobile-menu-btn.active {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+.mobile-menu-panel {
+  max-width: 980px;
+  margin: 10px auto 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 639px) {
+  .topbar-actions {
+    display: none;
+  }
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+  .brand-title {
+    font-size: 15px;
+  }
+}
+
+@media (min-width: 640px) {
+  .mobile-menu-panel {
+    display: none !important;
+  }
+}
+
 /* Layout */
 .container {
   max-width: 980px;

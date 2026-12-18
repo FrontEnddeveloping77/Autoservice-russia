@@ -16,6 +16,7 @@
       password_ph: "Введите пароль",
       logout: "Выйти",
       lang_btn: "🇺🇿 O'zbekcha",
+      menu_btn: "☰ Меню",
       admin_role: "Администратор",
       nav_add_car: "Принять машину",
       nav_assign: "Назначить мастера",
@@ -142,6 +143,7 @@
       password_ph: "Parolni kiriting",
       logout: "Chiqish",
       lang_btn: "🇷🇺 Русский",
+      menu_btn: "☰ Menyu",
       admin_role: "Admin paneli",
       nav_add_car: "Mashina qabul qilish",
       nav_assign: "Mashinaga usta biriktirish",
@@ -273,6 +275,7 @@
     modalOpen: false,
     pollTimer: null,
     setupError: "",
+    mobileMenuOpen: false,
   };
 
   const $app = document.getElementById("app");
@@ -455,23 +458,50 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btn-lang">${esc(t("lang_btn"))}</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-logout">🚪 ${esc(t("logout"))}</button>
           </div>
+          <button type="button" class="mobile-menu-btn ${state.mobileMenuOpen ? "active" : ""}" id="btn-mobile-menu">
+            ${esc(t("menu_btn"))}
+          </button>
+        </div>
+        <div class="mobile-menu-panel ${state.mobileMenuOpen ? "" : "hidden"}" id="mobile-menu-panel">
+          <button type="button" class="btn btn-secondary btn-block" id="btn-lang-mobile">${esc(t("lang_btn"))}</button>
+          <button type="button" class="btn btn-secondary btn-block" id="btn-logout-mobile">🚪 ${esc(t("logout"))}</button>
         </div>
       </header>
     `;
   }
 
   function bindTopbar() {
+    const doLogout = async () => {
+      state.mobileMenuOpen = false;
+      stopPolling();
+      await api("/api/logout", { method: "POST" }).catch(() => {});
+      state.user = null;
+      state.adminData = null;
+      state.workerData = null;
+      render();
+    };
+    const doToggleLang = () => {
+      state.mobileMenuOpen = false;
+      toggleLang();
+    };
+
     const langBtn = document.getElementById("btn-lang");
-    if (langBtn) langBtn.onclick = toggleLang;
+    if (langBtn) langBtn.onclick = doToggleLang;
+    const langMobile = document.getElementById("btn-lang-mobile");
+    if (langMobile) langMobile.onclick = doToggleLang;
+
     const outBtn = document.getElementById("btn-logout");
-    if (outBtn) {
-      outBtn.onclick = async () => {
-        stopPolling();
-        await api("/api/logout", { method: "POST" }).catch(() => {});
-        state.user = null;
-        state.adminData = null;
-        state.workerData = null;
-        render();
+    if (outBtn) outBtn.onclick = doLogout;
+    const outMobile = document.getElementById("btn-logout-mobile");
+    if (outMobile) outMobile.onclick = doLogout;
+
+    const menuBtn = document.getElementById("btn-mobile-menu");
+    if (menuBtn) {
+      menuBtn.onclick = () => {
+        state.mobileMenuOpen = !state.mobileMenuOpen;
+        const panel = document.getElementById("mobile-menu-panel");
+        if (panel) panel.classList.toggle("hidden", !state.mobileMenuOpen);
+        menuBtn.classList.toggle("active", state.mobileMenuOpen);
       };
     }
   }
