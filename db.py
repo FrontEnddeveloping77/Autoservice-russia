@@ -16,6 +16,56 @@ except Exception:
 from auth import hash_password, verify_password
 
 
+DEFAULT_SERVICES = (
+    "Комплексная диагностика",
+    "Компьютерная диагностика",
+    "Диагностика двигателя",
+    "Замена ГРМ",
+    "Замена масла в двигателе",
+    "Замена поршневой группы",
+    "Промывка двигателя",
+    "Промывка форсунок",
+    "Ремонт блока цилиндра",
+    "Ремонт головки блока цилиндра",
+    "Ремонт бензинового двигателя",
+    "Ремонт системы охлаждения двигателя",
+    "Замена бензинового двигателя",
+    "Замена форсунок",
+    "Замена антифриза",
+    "Замена бензонасоса",
+    "Замена водяного насоса",
+    "Замена прокладки клапанной крышки",
+    "Замена ролика приводного ремня",
+    "Замена свечей зажигания",
+    "Замена термостата",
+    "Замена топливного фильтра",
+    "Чистка дроссельной заслонки",
+    "Ремонт дизельного двигателя",
+    "Диагностика подвески",
+    "Замена опорного подшипника",
+    "Замена опоры амортизатора",
+    "Замена поворотного кулака",
+    "Замена сайлентблоков",
+    "Замена стоек стабилизатора",
+    "Замена ступицы",
+    "Ремонт подвески",
+    "Сход-развал",
+    "Диагностика выхлопной системы",
+    "Замена выпускного коллектора",
+    "Замена приёмной трубы глушителя",
+    "Замена прокладки приёмной трубки",
+    "Ремонт выхлопной системы",
+    "Замена гофры глушителя",
+    "Замена резонатора",
+    "Замена глушителя",
+    "Диагностика автокондиционера",
+    "Заправка автокондиционера",
+    "Замена радиатора",
+    "Замена салонного фильтра",
+    "Ремонт АКПП",
+)
+
+
 def _schema_sql(is_pg: bool) -> str:
     pk = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
     blob_type = "BYTEA" if is_pg else "BLOB"
@@ -417,6 +467,32 @@ class Database:
             )
         except (sqlite3.IntegrityError, *PG_UNIQUE_EXC):
             return None
+
+    async def seed_default_services(self) -> int:
+        existing = await self._all(
+            "SELECT name, name_uz, name_ru FROM services WHERE currency = ?",
+            ("RUB",),
+        )
+        existing_names = {
+            value.casefold()
+            for service in existing
+            for value in (service["name"], service["name_uz"], service["name_ru"])
+            if value
+        }
+        services = [name for name in DEFAULT_SERVICES if name.casefold() not in existing_names]
+        if not services:
+            return 0
+
+        now = utcnow()
+        values = []
+        for name in services:
+            values.extend((name, name.casefold(), name, name, 1, "RUB", now))
+        rows = ", ".join(["(?, ?, ?, ?, ?, ?, ?)"] * len(services))
+        return await self._exec(
+            "INSERT INTO services (name, name_key, name_uz, name_ru, price, currency, created_at) "
+            f"VALUES {rows} ON CONFLICT (name_key, currency) DO NOTHING",
+            tuple(values),
+        )
 
     async def list_services(self):
         return await self._all("SELECT * FROM services WHERE is_active = 1 ORDER BY name_key, currency")

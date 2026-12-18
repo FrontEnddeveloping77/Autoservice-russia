@@ -87,6 +87,9 @@ def create_app(config: Config | None = None) -> FastAPI:
         cleanup_task = None
         if not (cfg.is_vercel and not cfg.database_url):
             await db.connect()
+            seeded = await db.seed_default_services()
+            if seeded:
+                logging.info("Standart xizmatlar qo'shildi: %s", seeded)
             try:
                 await db.maybe_run_periodic_cleanup(cfg.tz)
             except Exception:
