@@ -1,0 +1,1528 @@
+(() => {
+  "use strict";
+
+  const BRAND_LOGO_SVG = `
+    <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <circle cx="50" cy="50" r="46" fill="#0b0d12" stroke="#ffd000" stroke-width="5"/>
+      <path d="M50 15 C30 15 16 30 16 50 C16 70 30 85 50 85 C63 85 74 79 80 69 L68 63 C63 70 57 73 50 73 C38 73 29 64 29 55 L74 55 L77 45 L29 45 C31 35 39 27 50 27 C58 27 64 30 68 37 L80 31 C74 21 63 15 50 15 Z" fill="#ffd000"/>
+    </svg>
+  `;
+
+  const I18N = {
+    ru: {
+      brand: "ЭКОНОМ АВТОСЕРВИС",
+      login_sub: "Войдите по логину и паролю",
+      login_label: "Логин",
+      password_label: "Пароль",
+      login_btn: "Войти",
+      login_ph: "Введите логин",
+      password_ph: "Введите пароль",
+      logout: "Выйти",
+      lang_btn: "🇺🇿 O'zbekcha",
+      admin_role: "Администратор",
+      nav_add_car: "Принять машину",
+      nav_assign: "Назначить мастера",
+      nav_repairing: "Машины в ремонте",
+      nav_edit_cars: "Редактировать машины",
+      nav_reports: "Отчёты и сотрудники",
+      nav_attendance: "Приход / Уход",
+      nav_workers: "Сотрудники",
+      nav_services: "Услуги",
+      car_plate: "Номер машины",
+      car_plate_ph: "Например: 01 A 101 или А123ВС77",
+      select_services: "Выберите готовые услуги и/или напишите названия вручную:",
+      custom_services_label: "Дополнительные работы (через запятую):",
+      custom_services_ph: "Например: сварка, покраска или покраска 500 руб",
+      add_text_btn: "Добавить в список",
+      accept_car_btn: "Принять машину",
+      choose_price_for: "Выберите цену для работы",
+      btn_price_custom: "✏️ Ввести вручную",
+      manual_price_ph: "Например: 1500",
+      save: "Сохранить",
+      cancel: "Отмена",
+      back: "Назад",
+      delete_btn: "Удалить",
+      edit_btn: "Редактировать",
+      status_repairing: "ремонтируется",
+      status_not_repairing: "не ремонтируется",
+      queue_empty: "Сейчас в очереди нет активных машин.",
+      choose_tasks_for: "Выберите работы для мастера",
+      next_choose_worker: "Выбрать мастера ➡️",
+      choose_worker: "Выберите мастера",
+      all_tasks_assigned: "Все работы по этой машине уже назначены мастерам.",
+      no_repairing: "Сейчас нет машин в ремонте у мастеров.",
+      reported_badge: "🔔 Мастер сообщил о готовности",
+      in_progress_badge: "🛠️ В работе",
+      confirm_worker_done: "✅ Мастер завершил работу",
+      change_plate: "Изменить номер",
+      add_work: "➕ Добавить работу",
+      report_today: "📊 За сегодня",
+      report_month: "📅 За месяц",
+      report_all: "📈 За всё время",
+      arrived_cars: "Приехало машин",
+      done_cars: "Завершено",
+      income: "Выручка",
+      workers_month_stats: "👷‍♂️ Работа сотрудников за месяц",
+      days_came: "Выходов на работу",
+      worked_time: "Отработано времени",
+      cars_repaired: "Отремонтировано машин",
+      worker_income: "Принёс выручки",
+      add_worker: "➕ Добавить сотрудника",
+      full_name: "Имя и фамилия (ФИО)",
+      specialty: "Специальность (что делает)",
+      phone_opt: "Телефон (необязательно)",
+      new_password_opt: "Новый пароль (оставьте пустым, если не менять)",
+      at_work_badge: "🟢 В мастерской",
+      off_work_badge: "⚪ Не в смене",
+      add_service: "➕ Добавить услугу",
+      name_uz: "Название (UZ)",
+      name_ru: "Название (RU)",
+      price_label: "Цена",
+      currency_label: "Валюта",
+      rub: "руб.",
+      uzs: "сум",
+      attendance_empty: "За последние 2 дня записей прихода/ухода пока нет.",
+      arrived_event: "🟢 Пришёл в мастерскую",
+      left_event: "🔴 Ушёл из мастерской",
+      worker_arrived_btn: "🟢 Я пришёл в мастерскую",
+      worker_left_btn: "🔴 Я ушёл из мастерской",
+      worker_tasks_title: "🛠️ Ваши назначенные машины",
+      worker_tasks_empty: "Пока нет назначенных машин. Ожидайте задания от администратора.",
+      worker_you_fix: "Вы делаете эту машину:",
+      worker_finish_btn: "✅ {name} — выполнил",
+      worker_waiting_admin: "⏳ Ожидает подтверждения администратора",
+      worker_record_title_arrived: "🎥 Видео для подтверждения прихода",
+      worker_record_title_left: "🎥 Видео для подтверждения ухода",
+      start_rec: "⏺️ Начать запись",
+      stop_send_rec: "⏹️ Завершить и отправить",
+      upload_video_fallback: "📁 Или выберите / снимите видео камерой телефона",
+      recording_now: "Идёт запись... скажите время и нажмите «Завершить и отправить»",
+      camera_unavailable: "Камера браузера недоступна — выберите видео через кнопку ниже 👇",
+      confirm_delete_car: "Удалить машину и все её незавершённые работы?",
+      confirm_delete_worker: "Удалить сотрудника?",
+      confirm_delete_service: "Удалить услугу?",
+      errors: {
+        login_password_required: "Введите логин и пароль.",
+        invalid_credentials: "Неверный логин или пароль.",
+        bad_name: "Имя должно содержать от 3 до 100 символов.",
+        bad_specialty: "Специальность должна содержать от 2 до 60 символов.",
+        bad_login: "Логин от 2 до 40 символов без пробелов.",
+        bad_password: "Пароль минимум 4 символа.",
+        bad_phone: "Неверный формат телефона.",
+        duplicate_login: "Сотрудник с таким логином уже существует.",
+        bad_plate: "Введите корректный номер машины (минимум 3 символа).",
+        bad_custom_services: "Напишите названия работ (например: сварка, покраска).",
+        no_services: "Выберите или добавьте хотя бы одну работу.",
+        bad_service_name: "Название услуги от 2 до 80 символов.",
+        bad_price: "Введите корректную положительную цену.",
+        duplicate_service: "Такая услуга в этой валюте уже существует.",
+        cannot_delete_last_item: "Нельзя удалить последнюю работу. Удалите саму машину.",
+        already_checked_in: "Вы уже отметили приход сегодня.",
+        must_check_in: "Сначала нажмите «Я пришёл в мастерскую» и отправьте видео.",
+        video_required: "Пожалуйста, запишите или выберите видео.",
+        already_reported: "Вы уже сообщили администратору о готовности.",
+      },
+      msg_car_accepted: "Машина принята в очередь!",
+      msg_assigned: "Работа назначена мастеру!",
+      msg_confirmed_done: "Работа подтверждена как выполненная!",
+      msg_car_completed: "Все работы по машине завершены и учтены в выручке!",
+      msg_saved: "Сохранено!",
+      msg_deleted: "Удалено!",
+      msg_arrived_ok: "Приход подтверждён! Хорошей работы!",
+      msg_left_ok: "Уход отмечен! Отработано: {dur}",
+      msg_reported_done: "Администратору отправлено сообщение о завершении работы!",
+    },
+    uz: {
+      brand: "ЭКОНОМ АВТОСЕРВИС",
+      login_sub: "Login va parolingiz bilan kiring",
+      login_label: "Login",
+      password_label: "Parol",
+      login_btn: "Kirish",
+      login_ph: "Loginni kiriting",
+      password_ph: "Parolni kiriting",
+      logout: "Chiqish",
+      lang_btn: "🇷🇺 Русский",
+      admin_role: "Admin paneli",
+      nav_add_car: "Mashina qabul qilish",
+      nav_assign: "Mashinaga usta biriktirish",
+      nav_repairing: "Ustalar tuzatayotgan mashinalar",
+      nav_edit_cars: "Mashinalarni tahrirlash",
+      nav_reports: "Hisobotlar va ishchilar",
+      nav_attendance: "Keldi / Ketdi",
+      nav_workers: "Ishchilar",
+      nav_services: "Xizmatlar",
+      car_plate: "Mashina raqami",
+      car_plate_ph: "Masalan: 01 A 101 yoki А123ВС77",
+      select_services: "Tayyor xizmatlarni belgilang va/yoki nomini yozing:",
+      custom_services_label: "Qo'shimcha ishlar (vergul bilan):",
+      custom_services_ph: "Masalan: svarkalash, kraskalash yoki kraskalash 500 rubl",
+      add_text_btn: "Ro'yxatga qo'shish",
+      accept_car_btn: "Mashinani qabul qilish",
+      choose_price_for: "Ish uchun narxni tanlang",
+      btn_price_custom: "✏️ O'zim yozaman",
+      manual_price_ph: "Masalan: 1500",
+      save: "Saqlash",
+      cancel: "Bekor qilish",
+      back: "Orqaga",
+      delete_btn: "O'chirish",
+      edit_btn: "Tahrirlash",
+      status_repairing: "tuzatilyapti",
+      status_not_repairing: "tuzatilmayapti",
+      queue_empty: "Hozircha navbatda faol mashinalar yo'q.",
+      choose_tasks_for: "Usta bajaradigan ishlarni belgilang",
+      next_choose_worker: "Ustani tanlash ➡️",
+      choose_worker: "Ustani tanlang",
+      all_tasks_assigned: "Bu mashinadagi barcha ishlar ustalarga biriktirilgan.",
+      no_repairing: "Hozir ustalar tuzatayotgan mashinalar yo'q.",
+      reported_badge: "🔔 Usta tugatdim dedi",
+      in_progress_badge: "🛠️ Jarayonda",
+      confirm_worker_done: "✅ Usta ishini tugatdi",
+      change_plate: "Raqamini o'zgartirish",
+      add_work: "➕ Ish qo'shish",
+      report_today: "📊 Bugungi hisobot",
+      report_month: "📅 Oylik hisobot",
+      report_all: "📈 Umumiy hisobot",
+      arrived_cars: "Kelgan mashinalar",
+      done_cars: "Tugatilgan",
+      income: "Tushum",
+      workers_month_stats: "👷‍♂️ Ishchilarning oylik ishlari",
+      days_came: "Ishga kelgan kunlari",
+      worked_time: "Jami ishlagan vaqti",
+      cars_repaired: "Tuzatgan mashinalari",
+      worker_income: "Keltirgan tushumi",
+      add_worker: "➕ Ishchi qo'shish",
+      full_name: "Ism va familiya",
+      specialty: "Nima ish qilishi (kasbi)",
+      phone_opt: "Telefon (ixtiyoriy)",
+      new_password_opt: "Yangi parol (o'zgartirmasangiz bo'sh qoldiring)",
+      at_work_badge: "🟢 Ishxonada",
+      off_work_badge: "⚪ Ishda emas",
+      add_service: "➕ Xizmat qo'shish",
+      name_uz: "Nomi (O'zbekcha)",
+      name_ru: "Nomi (Ruscha)",
+      price_label: "Narxi",
+      currency_label: "Valyuta",
+      rub: "rubl",
+      uzs: "so'm",
+      attendance_empty: "Oxirgi 2 kun ichida keldi-ketdi qaydlari yo'q.",
+      arrived_event: "🟢 Ishxonaga keldi",
+      left_event: "🔴 Ishxonadan ketdi",
+      worker_arrived_btn: "🟢 Men ishxonaga keldim",
+      worker_left_btn: "🔴 Men ishxonadan ketdim",
+      worker_tasks_title: "🛠️ Menga berilgan mashinalar",
+      worker_tasks_empty: "Hozircha sizga mashina biriktirilmagan. Admindan kutib turing.",
+      worker_you_fix: "Sen mana shu mashinani qilasan:",
+      worker_finish_btn: "✅ {name} — tugatdim",
+      worker_waiting_admin: "⏳ Admin tasdiqlashi kutilmoqda",
+      worker_record_title_arrived: "🎥 Kelganingizni tasdiqlash uchun dumaloq video",
+      worker_record_title_left: "🎥 Ketayotganingizni tasdiqlash uchun dumaloq video",
+      start_rec: "⏺️ Yozishni boshlash",
+      stop_send_rec: "⏹️ Tugatib yuborish",
+      upload_video_fallback: "📁 Yoki telefon kamerasidan video tanlang",
+      recording_now: "Yozilmoqda... tugatgach «Tugatib yuborish» ni bosing",
+      camera_unavailable: "Brauzer kamerasi ochilmadi — pastdagi tugmadan video oling 👇",
+      confirm_delete_car: "Mashina va undagi tugallanmagan ishlarni o'chirasizmi?",
+      confirm_delete_worker: "Ishchini o'chirasizmi?",
+      confirm_delete_service: "Xizmatni o'chirasizmi?",
+      errors: {
+        login_password_required: "Login va parolni kiriting.",
+        invalid_credentials: "Login yoki parol noto'g'ri.",
+        bad_name: "Ism-familiya 3 tadan 100 tagacha belgi bo'lishi kerak.",
+        bad_specialty: "Kasbi 2 tadan 60 tagacha belgi bo'lishi kerak.",
+        bad_login: "Login 2–40 belgi va bo'shliqsiz bo'lishi kerak.",
+        bad_password: "Parol kamida 4 ta belgi bo'lishi kerak.",
+        bad_phone: "Telefon raqami noto'g'ri.",
+        duplicate_login: "Bu login bilan ishchi allaqachon bor.",
+        bad_plate: "Mashina raqamini to'g'ri kiriting (kamida 3 belgi).",
+        bad_custom_services: "Ish nomini to'g'ri yozing (masalan: svarkalash, kraskalash).",
+        no_services: "Kamida bitta ishni tanlang yoki yozing.",
+        bad_service_name: "Xizmat nomi 2–80 belgi bo'lishi kerak.",
+        bad_price: "To'g'ri musbat narx kiriting.",
+        duplicate_service: "Bu xizmat shu valyutada allaqachon mavjud.",
+        cannot_delete_last_item: "Oxirgi ishni o'chirib bo'lmaydi. Butun mashinani o'chiring.",
+        already_checked_in: "Siz bugun allaqachon ishxonaga kelgansiz.",
+        must_check_in: "Avval «Men ishxonaga keldim» tugmasini bosib video yuboring.",
+        video_required: "Iltimos, video yozing yoki tanlang.",
+        already_reported: "Bu ish tugatilgani haqida allaqachon yuborilgan.",
+      },
+      msg_car_accepted: "Mashina navbatga qo'shildi!",
+      msg_assigned: "Ish ustaga biriktirildi!",
+      msg_confirmed_done: "Ish tugatildi deb tasdiqlandi!",
+      msg_car_completed: "Mashinaning barcha ishlari bitdi va tushumga qo'shildi!",
+      msg_saved: "Saqlandi!",
+      msg_deleted: "O'chirildi!",
+      msg_arrived_ok: "Kelganingiz tasdiqlandi! Ishingizga omad!",
+      msg_left_ok: "Ketganingiz tasdiqlandi! Ishlagan vaqt: {dur}",
+      msg_reported_done: "Adminga ishni tugatganingiz haqida xabar yuborildi!",
+    },
+  };
+
+  const state = {
+    lang: localStorage.getItem("ekonom_lang") || "ru",
+    user: null,
+    presetPrices: [],
+    adminTab: "assign",
+    adminData: null,
+    workerData: null,
+    intakeSelectedIds: new Set(),
+    intakeCustom: [],
+    intakePlate: "",
+    modalOpen: false,
+    pollTimer: null,
+  };
+
+  const $app = document.getElementById("app");
+  const $modal = document.getElementById("modal-root");
+  const $toast = document.getElementById("toast-root");
+
+  function t(key, vars = {}) {
+    const dict = I18N[state.lang] || I18N.ru;
+    let str = dict[key] || I18N.ru[key] || key;
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v));
+    }
+    return str;
+  }
+
+  function errText(code) {
+    const dict = I18N[state.lang] || I18N.ru;
+    return (dict.errors && dict.errors[code]) || code || "Error";
+  }
+
+  function esc(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtAmt(n) {
+    return Number(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  }
+
+  function curLabel(cur) {
+    return cur === "UZS" ? t("uzs") : t("rub");
+  }
+
+  function itemName(item) {
+    if (state.lang === "ru" && item.service_name_ru) return item.service_name_ru;
+    if (state.lang === "uz" && item.service_name_uz) return item.service_name_uz;
+    return item.service_name || item.name_ru || item.name_uz || item.name || "";
+  }
+
+  function svcName(svc) {
+    return state.lang === "ru" ? (svc.name_ru || svc.name_uz || svc.name) : (svc.name_uz || svc.name);
+  }
+
+  function fmtDur(sec) {
+    const s = Math.max(0, Number(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return state.lang === "uz" ? `${h} soat ${m} daqiqa ${r} soniya` : `${h} ч ${m} мин ${r} сек`;
+  }
+
+  function toast(msg, type = "") {
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    $toast.appendChild(el);
+    setTimeout(() => el.remove(), 3400);
+  }
+
+  async function api(url, opts = {}) {
+    const headers = opts.body && !(opts.body instanceof FormData)
+      ? { "Content-Type": "application/json", ...(opts.headers || {}) }
+      : (opts.headers || {});
+    const res = await fetch(url, { credentials: "same-origin", ...opts, headers });
+    let data = {};
+    try { data = await res.json(); } catch (_) {}
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP_${res.status}`);
+    }
+    return data;
+  }
+
+  function toggleLang() {
+    state.lang = state.lang === "ru" ? "uz" : "ru";
+    localStorage.setItem("ekonom_lang", state.lang);
+    render();
+  }
+
+  function openModal(title, bodyHtml, onMount) {
+    state.modalOpen = true;
+    $modal.innerHTML = `
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>${esc(title)}</h3>
+          <button type="button" class="close-btn" id="modal-close">✕</button>
+        </div>
+        <div id="modal-body">${bodyHtml}</div>
+      </div>
+    `;
+    $modal.classList.remove("hidden");
+    const closeFn = () => closeModal();
+    document.getElementById("modal-close").onclick = closeFn;
+    $modal.onclick = (e) => { if (e.target === $modal) closeFn(); };
+    if (onMount) onMount(document.getElementById("modal-body"), closeFn);
+  }
+
+  function closeModal() {
+    if (window.__activeCameraStream) {
+      window.__activeCameraStream.getTracks().forEach((tr) => tr.stop());
+      window.__activeCameraStream = null;
+    }
+    state.modalOpen = false;
+    $modal.classList.add("hidden");
+    $modal.innerHTML = "";
+  }
+
+  function startPolling() {
+    stopPolling();
+    state.pollTimer = setInterval(async () => {
+      if (!state.user || state.modalOpen) return;
+      try {
+        if (state.user.role === "admin") {
+          const d = await api("/api/admin/dashboard");
+          state.adminData = d;
+          if (!document.activeElement || !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+            render();
+          }
+        } else if (state.user.role === "worker") {
+          state.workerData = await api("/api/worker/dashboard");
+          render();
+        }
+      } catch (_) {}
+    }, 5000);
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  async function boot() {
+    try {
+      const me = await api("/api/me");
+      state.user = me.user;
+      state.presetPrices = me.preset_prices || [];
+      if (state.user) {
+        await refreshRoleData();
+        startPolling();
+      }
+    } catch (_) {
+      state.user = null;
+    }
+    render();
+  }
+
+  async function refreshRoleData() {
+    if (!state.user) return;
+    if (state.user.role === "admin") {
+      state.adminData = await api("/api/admin/dashboard");
+    } else {
+      state.workerData = await api("/api/worker/dashboard");
+    }
+  }
+
+  function renderTopbar() {
+    const sub = state.user.role === "admin"
+      ? t("admin_role")
+      : `${state.user.full_name} — ${state.user.specialty}`;
+    return `
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand">
+            <div class="brand-logo">${BRAND_LOGO_SVG}</div>
+            <div class="brand-text">
+              <div class="brand-title">${esc(t("brand"))}</div>
+              <div class="brand-sub">${esc(sub)}</div>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-lang">${esc(t("lang_btn"))}</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-logout">🚪 ${esc(t("logout"))}</button>
+          </div>
+        </div>
+      </header>
+    `;
+  }
+
+  function bindTopbar() {
+    const langBtn = document.getElementById("btn-lang");
+    if (langBtn) langBtn.onclick = toggleLang;
+    const outBtn = document.getElementById("btn-logout");
+    if (outBtn) {
+      outBtn.onclick = async () => {
+        stopPolling();
+        await api("/api/logout", { method: "POST" }).catch(() => {});
+        state.user = null;
+        state.adminData = null;
+        state.workerData = null;
+        render();
+      };
+    }
+  }
+
+  // ============ LOGIN ============
+  function renderLogin() {
+    $app.innerHTML = `
+      <div class="login-wrap">
+        <div class="login-top-lang">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-lang">${esc(t("lang_btn"))}</button>
+        </div>
+        <form class="login-card" id="login-form">
+          <div class="login-logo-box">
+            ${BRAND_LOGO_SVG}
+            <h1>${esc(t("brand"))}</h1>
+            <p>${esc(t("login_sub"))}</p>
+          </div>
+          <div class="field">
+            <label>${esc(t("login_label"))}</label>
+            <input class="input" type="text" id="login-input" autocomplete="username" placeholder="${esc(t("login_ph"))}" required />
+          </div>
+          <div class="field">
+            <label>${esc(t("password_label"))}</label>
+            <div class="input-wrap">
+              <input class="input" type="password" id="password-input" autocomplete="current-password" placeholder="${esc(t("password_ph"))}" required />
+              <button type="button" class="eye-btn" id="toggle-pw">👁️</button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">${esc(t("login_btn"))}</button>
+        </form>
+      </div>
+    `;
+    document.getElementById("btn-lang").onclick = toggleLang;
+    const pwInput = document.getElementById("password-input");
+    document.getElementById("toggle-pw").onclick = () => {
+      pwInput.type = pwInput.type === "password" ? "text" : "password";
+    };
+    document.getElementById("login-form").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/login", {
+          method: "POST",
+          body: JSON.stringify({
+            login: document.getElementById("login-input").value,
+            password: pwInput.value,
+          }),
+        });
+        state.user = res.user;
+        await refreshRoleData();
+        startPolling();
+        render();
+      } catch (err) {
+        toast(errText(err.message), "err");
+      }
+    };
+  }
+
+  // ============ WORKER PANEL ============
+  function renderWorker() {
+    const wd = state.workerData || { at_work: false, assigned_items: [] };
+    const groups = [];
+    const byOrder = new Map();
+    for (const it of wd.assigned_items || []) {
+      if (!byOrder.has(it.order_id)) {
+        const g = { order_id: it.order_id, car_plate: it.car_plate, items: [] };
+        byOrder.set(it.order_id, g);
+        groups.push(g);
+      }
+      byOrder.get(it.order_id).items.push(it);
+    }
+
+    const tasksHtml = groups.length === 0
+      ? `<div class="empty-box">${esc(t("worker_tasks_empty"))}</div>`
+      : groups.map((g) => `
+          <div class="card card-highlight">
+            <div class="row-between" style="margin-bottom:10px">
+              <span style="color:var(--text-muted);font-weight:700">${esc(t("worker_you_fix"))}</span>
+              <span class="plate-badge">🚗 ${esc(g.car_plate)}</span>
+            </div>
+            ${g.items.map((it) => `
+              <div class="task-item">
+                <div class="row-between" style="margin-bottom:10px">
+                  <strong style="font-size:17px">${esc(itemName(it))}</strong>
+                  <span class="pill pill-yellow">${fmtAmt(it.price)} ${esc(curLabel(it.currency))}</span>
+                </div>
+                ${it.worker_reported_done
+                  ? `<div class="pill pill-blue" style="width:100%;justify-content:center;padding:10px">${esc(t("worker_waiting_admin"))}</div>`
+                  : `<button type="button" class="btn btn-success btn-block worker-fin-btn" data-id="${it.id}">${esc(t("worker_finish_btn", { name: itemName(it) }))}</button>`
+                }
+              </div>
+            `).join("")}
+          </div>
+        `).join("");
+
+    $app.innerHTML = `
+      ${renderTopbar()}
+      <main class="container">
+        <div class="worker-hero">
+          <div class="row-between">
+            <div>
+              <div style="font-size:20px;font-weight:900">${esc(state.user.full_name)}</div>
+              <div style="color:var(--text-muted);font-weight:700">${esc(state.user.specialty)}</div>
+            </div>
+            <span class="pill ${wd.at_work ? "pill-green" : "pill-muted"}">
+              ${esc(wd.at_work ? t("at_work_badge") : t("off_work_badge"))}
+            </span>
+          </div>
+          <div class="attendance-actions">
+            <button type="button" class="btn btn-success" id="btn-w-arrived" ${wd.at_work ? "disabled" : ""}>
+              ${esc(t("worker_arrived_btn"))}
+            </button>
+            <button type="button" class="btn btn-danger" id="btn-w-left" ${!wd.at_work ? "disabled" : ""}>
+              ${esc(t("worker_left_btn"))}
+            </button>
+          </div>
+        </div>
+
+        <h2 class="section-title">${esc(t("worker_tasks_title"))}</h2>
+        ${tasksHtml}
+      </main>
+    `;
+
+    bindTopbar();
+    document.getElementById("btn-w-arrived").onclick = () => openVideoAttendanceModal("arrive");
+    document.getElementById("btn-w-left").onclick = () => openVideoAttendanceModal("leave");
+    document.querySelectorAll(".worker-fin-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await api(`/api/worker/items/${btn.dataset.id}/report-done`, { method: "POST" });
+          toast(t("msg_reported_done"), "ok");
+          await refreshRoleData();
+          render();
+        } catch (err) {
+          toast(errText(err.message), "err");
+          btn.disabled = false;
+        }
+      };
+    });
+  }
+
+  function openVideoAttendanceModal(mode) {
+    const title = mode === "arrive" ? t("worker_record_title_arrived") : t("worker_record_title_left");
+    const endpoint = mode === "arrive" ? "/api/worker/arrive" : "/api/worker/leave";
+
+    openModal(title, `
+      <div class="stack" style="text-align:center">
+        <div class="round-video-wrap">
+          <video id="rec-preview" autoplay muted playsinline></video>
+        </div>
+        <div id="rec-status" style="color:var(--text-muted);font-weight:700"></div>
+        <button type="button" class="btn btn-primary btn-block" id="btn-rec-toggle">${esc(t("start_rec"))}</button>
+        <label class="btn btn-secondary btn-block" style="cursor:pointer">
+          ${esc(t("upload_video_fallback"))}
+          <input type="file" id="video-file-input" accept="video/*" capture="user" class="hidden" />
+        </label>
+      </div>
+    `, async (bodyEl) => {
+      const preview = bodyEl.querySelector("#rec-preview");
+      const statusEl = bodyEl.querySelector("#rec-status");
+      const recBtn = bodyEl.querySelector("#btn-rec-toggle");
+      const fileInput = bodyEl.querySelector("#video-file-input");
+
+      const uploadBlob = async (blob, filename) => {
+        recBtn.disabled = true;
+        const fd = new FormData();
+        fd.append("video", blob, filename);
+        try {
+          const res = await api(endpoint, { method: "POST", body: fd });
+          closeModal();
+          if (mode === "arrive") {
+            toast(t("msg_arrived_ok"), "ok");
+          } else {
+            toast(t("msg_left_ok", { dur: fmtDur(res.duration_sec) }), "ok");
+          }
+          await refreshRoleData();
+          render();
+        } catch (err) {
+          toast(errText(err.message), "err");
+          recBtn.disabled = false;
+        }
+      };
+
+      fileInput.onchange = () => {
+        const f = fileInput.files && fileInput.files[0];
+        if (f) uploadBlob(f, f.name || "video.mp4");
+      };
+
+      let stream = null;
+      let recorder = null;
+      let chunks = [];
+      let isRecording = false;
+
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true });
+          window.__activeCameraStream = stream;
+          preview.srcObject = stream;
+        } catch (_) {
+          statusEl.textContent = t("camera_unavailable");
+          recBtn.classList.add("hidden");
+        }
+      } else {
+        statusEl.textContent = t("camera_unavailable");
+        recBtn.classList.add("hidden");
+      }
+
+      recBtn.onclick = () => {
+        if (!stream) return;
+        if (!isRecording) {
+          chunks = [];
+          try {
+            recorder = new MediaRecorder(stream);
+          } catch (_) {
+            statusEl.textContent = t("camera_unavailable");
+            return;
+          }
+          recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+          recorder.onstop = () => {
+            const mime = recorder.mimeType || "video/webm";
+            const blob = new Blob(chunks, { type: mime });
+            uploadBlob(blob, mime.includes("mp4") ? "video.mp4" : "video.webm");
+          };
+          recorder.start();
+          isRecording = true;
+          recBtn.textContent = t("stop_send_rec");
+          recBtn.classList.remove("btn-primary");
+          recBtn.classList.add("btn-danger");
+          statusEl.textContent = t("recording_now");
+        } else if (recorder && recorder.state !== "inactive") {
+          recorder.stop();
+          isRecording = false;
+        }
+      };
+    });
+  }
+
+  // ============ ADMIN PANEL ============
+  function renderAdmin() {
+    const ad = state.adminData || {
+      reports: { today: {}, month: {}, all: {} },
+      workers: [], services: [], queue: [], repairing: [], attendance: [],
+    };
+
+    const reportedCount = ad.repairing.reduce(
+      (acc, o) => acc + o.repairing_items.filter((it) => it.worker_reported_done).length,
+      0
+    );
+
+    const assignEntries = buildQueueItemEntries(ad.queue);
+
+    const tabs = [
+      { id: "intake", icon: "🚗", label: t("nav_add_car") },
+      { id: "assign", icon: "👷‍♂️", label: t("nav_assign"), badge: assignEntries.length || "" },
+      { id: "repairing", icon: "🛠️", label: t("nav_repairing"), badge: reportedCount || ad.repairing.length || "", alert: reportedCount > 0 },
+      { id: "edit_cars", icon: "✏️", label: t("nav_edit_cars") },
+      { id: "reports", icon: "📊", label: t("nav_reports") },
+      { id: "attendance", icon: "🎥", label: t("nav_attendance"), badge: ad.attendance.length || "" },
+      { id: "workers", icon: "👥", label: t("nav_workers") },
+      { id: "services", icon: "🧾", label: t("nav_services") },
+    ];
+
+    let body = "";
+    if (state.adminTab === "intake") body = renderAdminIntake(ad);
+    else if (state.adminTab === "assign") body = renderAdminAssign(ad);
+    else if (state.adminTab === "repairing") body = renderAdminRepairing(ad);
+    else if (state.adminTab === "edit_cars") body = renderAdminEditCars(ad);
+    else if (state.adminTab === "reports") body = renderAdminReports(ad);
+    else if (state.adminTab === "attendance") body = renderAdminAttendance(ad);
+    else if (state.adminTab === "workers") body = renderAdminWorkers(ad);
+    else if (state.adminTab === "services") body = renderAdminServices(ad);
+
+    $app.innerHTML = `
+      ${renderTopbar()}
+      <main class="container">
+        <nav class="nav-grid">
+          ${tabs.map((tb) => `
+            <button type="button" class="nav-tile ${state.adminTab === tb.id ? "active" : ""}" data-tab="${tb.id}">
+              ${tb.badge ? `<span class="nav-badge ${tb.alert ? "alert" : ""}">${tb.badge}</span>` : ""}
+              <span class="nav-icon">${tb.icon}</span>
+              <span class="nav-label">${esc(tb.label)}</span>
+            </button>
+          `).join("")}
+        </nav>
+        ${body}
+      </main>
+    `;
+
+    bindTopbar();
+    document.querySelectorAll(".nav-tile").forEach((btn) => {
+      btn.onclick = () => {
+        state.adminTab = btn.dataset.tab;
+        render();
+      };
+    });
+
+    if (state.adminTab === "intake") bindAdminIntake(ad);
+    else if (state.adminTab === "assign") bindAdminAssign(ad);
+    else if (state.adminTab === "repairing") bindAdminRepairing();
+    else if (state.adminTab === "edit_cars") bindAdminEditCars(ad);
+    else if (state.adminTab === "reports") bindAdminReports(ad);
+    else if (state.adminTab === "workers") bindAdminWorkers(ad);
+    else if (state.adminTab === "services") bindAdminServices(ad);
+  }
+
+  // ---- 1) Intake ----
+  function renderAdminIntake(ad) {
+    return `
+      <div class="card">
+        <h2 class="section-title">🚗 ${esc(t("nav_add_car"))}</h2>
+        <div class="field">
+          <label>${esc(t("car_plate"))}</label>
+          <input class="input" id="intake-plate" value="${esc(state.intakePlate)}" placeholder="${esc(t("car_plate_ph"))}" />
+        </div>
+        <div class="field">
+          <label>${esc(t("select_services"))}</label>
+          <div class="stack">
+            ${ad.services.map((s) => `
+              <button type="button" class="pick-btn ${state.intakeSelectedIds.has(s.id) ? "selected" : ""}" data-sid="${s.id}">
+                <span>${state.intakeSelectedIds.has(s.id) ? "✅ " : ""}${esc(svcName(s))}</span>
+                <span class="pill pill-yellow">${fmtAmt(s.price)} ${esc(curLabel(s.currency))}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+        <div class="field">
+          <label>${esc(t("custom_services_label"))}</label>
+          <div class="row-between" style="flex-wrap:nowrap">
+            <input class="input" id="intake-custom-input" placeholder="${esc(t("custom_services_ph"))}" />
+            <button type="button" class="btn btn-outline-yellow" id="btn-add-custom" style="flex-shrink:0">+</button>
+          </div>
+        </div>
+        ${state.intakeCustom.length ? `
+          <div class="stack" style="margin-bottom:14px">
+            ${state.intakeCustom.map((c, idx) => `
+              <div class="row-between card" style="margin:0;padding:10px 12px">
+                <strong>${esc(c.name)}</strong>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="pill ${c.price ? "pill-yellow" : "pill-muted"}">
+                    ${c.price ? `${fmtAmt(c.price)} ${esc(curLabel(c.currency))}` : "⏳"}
+                  </span>
+                  <button type="button" class="btn btn-danger btn-sm rm-custom-btn" data-idx="${idx}">✕</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+        <button type="button" class="btn btn-primary btn-block" id="btn-submit-intake">✅ ${esc(t("accept_car_btn"))}</button>
+      </div>
+    `;
+  }
+
+  function bindAdminIntake() {
+    const plateEl = document.getElementById("intake-plate");
+    plateEl.oninput = () => { state.intakePlate = plateEl.value; };
+
+    document.querySelectorAll("[data-sid]").forEach((btn) => {
+      btn.onclick = () => {
+        const sid = Number(btn.dataset.sid);
+        if (state.intakeSelectedIds.has(sid)) state.intakeSelectedIds.delete(sid);
+        else state.intakeSelectedIds.add(sid);
+        render();
+      };
+    });
+
+    document.getElementById("btn-add-custom").onclick = async () => {
+      const inp = document.getElementById("intake-custom-input");
+      if (!inp.value.trim()) return;
+      try {
+        const res = await api("/api/admin/orders/parse-custom", {
+          method: "POST",
+          body: JSON.stringify({ text: inp.value }),
+        });
+        state.intakeCustom.push(...res.items);
+        inp.value = "";
+        render();
+      } catch (err) {
+        toast(errText(err.message), "err");
+      }
+    };
+
+    document.querySelectorAll(".rm-custom-btn").forEach((btn) => {
+      btn.onclick = () => {
+        state.intakeCustom.splice(Number(btn.dataset.idx), 1);
+        render();
+      };
+    });
+
+    document.getElementById("btn-submit-intake").onclick = async () => {
+      const plate = (plateEl.value || "").trim();
+      const pendingText = (document.getElementById("intake-custom-input").value || "").trim();
+      if (pendingText) {
+        try {
+          const res = await api("/api/admin/orders/parse-custom", {
+            method: "POST",
+            body: JSON.stringify({ text: pendingText }),
+          });
+          state.intakeCustom.push(...res.items);
+          document.getElementById("intake-custom-input").value = "";
+        } catch (err) {
+          toast(errText(err.message), "err");
+          return;
+        }
+      }
+
+      if (state.intakeSelectedIds.size === 0 && state.intakeCustom.length === 0) {
+        toast(errText("no_services"), "err");
+        return;
+      }
+
+      const resolveNextPrice = () => {
+        const nextItem = state.intakeCustom.find((c) => !c.price);
+        if (!nextItem) {
+          submitCarOrder(plate, Array.from(state.intakeSelectedIds), state.intakeCustom);
+          return;
+        }
+        openPricePickerModal(nextItem.name, (price, currency) => {
+          nextItem.price = price;
+          nextItem.currency = currency;
+          resolveNextPrice();
+        });
+      };
+
+      const submitCarOrder = async (carPlate, serviceIds, customServices) => {
+        try {
+          await api("/api/admin/orders", {
+            method: "POST",
+            body: JSON.stringify({ car_plate: carPlate, service_ids: serviceIds, custom_services: customServices }),
+          });
+          state.intakePlate = "";
+          state.intakeSelectedIds.clear();
+          state.intakeCustom = [];
+          toast(t("msg_car_accepted"), "ok");
+          state.adminTab = "assign";
+          await refreshRoleData();
+          render();
+        } catch (err) {
+          toast(errText(err.message), "err");
+        }
+      };
+
+      resolveNextPrice();
+    };
+  }
+
+  function openPricePickerModal(workName, onPicked) {
+    openModal(`${t("choose_price_for")}: «${workName}»`, `
+      <div class="price-grid">
+        ${state.presetPrices.map((p) => `
+          <button type="button" class="price-btn" data-price="${p}">${fmtAmt(p)} ${esc(t("rub"))}</button>
+        `).join("")}
+      </div>
+      <div style="margin-top:12px">
+        <button type="button" class="btn btn-outline-yellow btn-block" id="btn-price-manual">${esc(t("btn_price_custom"))}</button>
+      </div>
+      <div id="manual-price-box" class="hidden" style="margin-top:12px">
+        <div class="field">
+          <input class="input" type="number" id="manual-price-val" placeholder="${esc(t("manual_price_ph"))}" />
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="manual-rub">${esc(t("save"))} (${esc(t("rub"))})</button>
+      </div>
+    `, (bodyEl) => {
+      bodyEl.querySelectorAll("[data-price]").forEach((btn) => {
+        btn.onclick = () => {
+          const val = Number(btn.dataset.price);
+          closeModal();
+          onPicked(val, "RUB");
+        };
+      });
+      bodyEl.querySelector("#btn-price-manual").onclick = () => {
+        bodyEl.querySelector("#manual-price-box").classList.remove("hidden");
+        bodyEl.querySelector("#manual-price-val").focus();
+      };
+      bodyEl.querySelector("#manual-rub").onclick = () => {
+        const val = Number(bodyEl.querySelector("#manual-price-val").value);
+        if (!Number.isInteger(val) || val <= 0) {
+          toast(errText("bad_price"), "err");
+          return;
+        }
+        closeModal();
+        onPicked(val, "RUB");
+      };
+    });
+  }
+
+  // ---- 2) Assign Queue (each car's work item separately) ----
+  function buildQueueItemEntries(queue) {
+    const entries = [];
+    for (const order of queue) {
+      for (const it of order.items) {
+        if (it.status === "in_progress") {
+          entries.push({ order, item: it });
+        }
+      }
+    }
+    return entries;
+  }
+
+  function renderAdminAssign(ad) {
+    const entries = buildQueueItemEntries(ad.queue);
+    if (!entries.length) {
+      return `<div class="empty-box">${esc(t("queue_empty"))}</div>`;
+    }
+    return `
+      <h2 class="section-title">👷‍♂️ ${esc(t("nav_assign"))} (${entries.length})</h2>
+      ${entries.map(({ order, item }, idx) => {
+        const isRepairing = Boolean(item.worker_id);
+        return `
+          <button type="button" class="queue-btn" data-asg-oid="${order.id}" data-asg-iid="${item.id}">
+            <div style="display:flex;align-items:center;gap:12px">
+              <span class="queue-num">${idx + 1}</span>
+              <div>
+                <div style="font-weight:900;font-size:18px">${esc(order.car_plate)}</div>
+                <div style="color:var(--text-muted);font-size:13px">
+                  ${esc(itemName(item))}${item.worker_name ? ` · 👷 ${esc(item.worker_name)}` : ""}
+                </div>
+              </div>
+            </div>
+            <span class="pill ${isRepairing ? "pill-yellow" : "pill-muted"}">
+              ${esc(isRepairing ? t("status_repairing") : t("status_not_repairing"))}
+            </span>
+          </button>
+        `;
+      }).join("")}
+    `;
+  }
+
+  function bindAdminAssign(ad) {
+    document.querySelectorAll("[data-asg-iid]").forEach((btn) => {
+      btn.onclick = () => {
+        const order = ad.queue.find((o) => o.id === Number(btn.dataset.asgOid));
+        const item = order?.items.find((it) => it.id === Number(btn.dataset.asgIid));
+        if (!order || !item) return;
+
+        if (item.worker_id) {
+          openModal(`${order.car_plate} — ${itemName(item)}`, `
+            <div class="card" style="margin:0">
+              <strong>${esc(itemName(item))}</strong> (${fmtAmt(item.price)} ${esc(curLabel(item.currency))})
+              <div style="margin-top:8px;color:var(--text-muted)">👷 ${esc(item.worker_name || "-")}</div>
+            </div>
+          `);
+          return;
+        }
+
+        openModal(`${order.car_plate} — ${itemName(item)}`, `
+          <p style="margin-top:0;font-weight:700">${esc(t("choose_worker"))}:</p>
+          <div class="stack">
+            ${ad.workers.map((w) => `
+              <button type="button" class="pick-btn" data-wid="${w.id}">
+                <span>👷 ${esc(w.full_name)} — ${esc(w.specialty)}</span>
+                <span class="pill ${w.at_work ? "pill-green" : "pill-muted"}">${esc(w.at_work ? t("at_work_badge") : t("off_work_badge"))}</span>
+              </button>
+            `).join("")}
+          </div>
+        `, (bodyEl) => {
+          bodyEl.querySelectorAll("[data-wid]").forEach((b) => {
+            b.onclick = async () => {
+              try {
+                await api(`/api/admin/orders/${order.id}/assign`, {
+                  method: "POST",
+                  body: JSON.stringify({ worker_id: Number(b.dataset.wid), item_ids: [item.id] }),
+                });
+                closeModal();
+                toast(t("msg_assigned"), "ok");
+                await refreshRoleData();
+                render();
+              } catch (err) {
+                toast(errText(err.message), "err");
+              }
+            };
+          });
+        });
+      };
+    });
+  }
+
+  // ---- 3) Repairing Cars ----
+  function renderAdminRepairing(ad) {
+    if (!ad.repairing.length) {
+      return `<div class="empty-box">${esc(t("no_repairing"))}</div>`;
+    }
+    return `
+      <h2 class="section-title">🛠️ ${esc(t("nav_repairing"))} (${ad.repairing.length})</h2>
+      ${ad.repairing.map((order) => {
+        const hasReported = order.repairing_items.some((it) => it.worker_reported_done);
+        return `
+          <div class="card ${hasReported ? "card-alert" : ""}">
+            <div class="row-between" style="margin-bottom:10px">
+              <span class="plate-badge">🚗 ${esc(order.car_plate)}</span>
+            </div>
+            ${order.repairing_items.map((it) => `
+              <div class="task-item">
+                <div class="row-between" style="margin-bottom:8px">
+                  <strong>${esc(itemName(it))} (${fmtAmt(it.price)} ${esc(curLabel(it.currency))})</strong>
+                  <span class="pill ${it.worker_reported_done ? "pill-green" : "pill-yellow"}">
+                    ${esc(it.worker_reported_done ? t("reported_badge") : t("in_progress_badge"))}
+                  </span>
+                </div>
+                <div style="color:var(--text-muted);font-weight:700;margin-bottom:10px">
+                  👷 ${esc(it.worker_name)} (${esc(it.worker_specialty)})
+                </div>
+                <button type="button" class="btn btn-success btn-block confirm-item-btn" data-itemid="${it.id}">
+                  ${esc(t("confirm_worker_done"))}
+                </button>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      }).join("")}
+    `;
+  }
+
+  function bindAdminRepairing() {
+    document.querySelectorAll(".confirm-item-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/admin/order-items/${btn.dataset.itemid}/confirm-done`, { method: "POST" });
+          toast(res.item.completed_order ? t("msg_car_completed") : t("msg_confirmed_done"), "ok");
+          await refreshRoleData();
+          render();
+        } catch (err) {
+          toast(errText(err.message), "err");
+          btn.disabled = false;
+        }
+      };
+    });
+  }
+
+  // ---- 4) Edit Cars ----
+  function renderAdminEditCars(ad) {
+    if (!ad.queue.length) return `<div class="empty-box">${esc(t("queue_empty"))}</div>`;
+    return `
+      <h2 class="section-title">✏️ ${esc(t("nav_edit_cars"))} (${ad.queue.length})</h2>
+      ${ad.queue.map((order) => `
+        <div class="card">
+          <div class="row-between" style="margin-bottom:10px">
+            <span class="plate-badge">🚗 ${esc(order.car_plate)}</span>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="btn btn-secondary btn-sm edit-plate-btn" data-oid="${order.id}">${esc(t("change_plate"))}</button>
+              <button type="button" class="btn btn-danger btn-sm del-order-btn" data-oid="${order.id}">🗑️</button>
+            </div>
+          </div>
+          <div class="stack">
+            ${order.items.map((it) => `
+              <div class="row-between" style="background:var(--surface-2);padding:10px 12px;border-radius:10px">
+                <div>
+                  <strong>${it.status === "done" ? "✅" : "🛠️"} ${esc(itemName(it))}</strong>
+                  <div style="font-size:13px;color:var(--text-muted)">
+                    ${fmtAmt(it.price)} ${esc(curLabel(it.currency))}${it.worker_name ? ` · 👷 ${esc(it.worker_name)}` : ""}
+                  </div>
+                </div>
+                ${it.status === "in_progress" ? `
+                  <div style="display:flex;gap:6px">
+                    <button type="button" class="btn btn-outline-yellow btn-sm edit-it-price" data-oid="${order.id}" data-iid="${it.id}" data-name="${esc(itemName(it))}">💰</button>
+                    <button type="button" class="btn btn-danger btn-sm del-it-btn" data-oid="${order.id}" data-iid="${it.id}">🗑️</button>
+                  </div>
+                ` : ""}
+              </div>
+            `).join("")}
+            <button type="button" class="btn btn-outline-yellow btn-sm add-order-svc-btn" data-oid="${order.id}">
+              ${esc(t("add_work"))}
+            </button>
+          </div>
+        </div>
+      `).join("")}
+    `;
+  }
+
+  function bindAdminEditCars(ad) {
+    document.querySelectorAll(".edit-plate-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const order = ad.queue.find((o) => o.id === Number(btn.dataset.oid));
+        openModal(t("change_plate"), `
+          <div class="field"><input class="input" id="new-plate-inp" value="${esc(order.car_plate)}" /></div>
+          <button type="button" class="btn btn-primary btn-block" id="save-plate-btn">${esc(t("save"))}</button>
+        `, (bodyEl) => {
+          bodyEl.querySelector("#save-plate-btn").onclick = async () => {
+            try {
+              await api(`/api/admin/orders/${order.id}/plate`, {
+                method: "PUT",
+                body: JSON.stringify({ car_plate: bodyEl.querySelector("#new-plate-inp").value }),
+              });
+              closeModal();
+              toast(t("msg_saved"), "ok");
+              await refreshRoleData();
+              render();
+            } catch (err) { toast(errText(err.message), "err"); }
+          };
+        });
+      };
+    });
+
+    document.querySelectorAll(".del-order-btn").forEach((btn) => {
+      btn.onclick = () => {
+        if (!confirm(t("confirm_delete_car"))) return;
+        api(`/api/admin/orders/${btn.dataset.oid}`, { method: "DELETE" })
+          .then(async () => { toast(t("msg_deleted"), "ok"); await refreshRoleData(); render(); })
+          .catch((err) => toast(errText(err.message), "err"));
+      };
+    });
+
+    document.querySelectorAll(".del-it-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api(`/api/admin/orders/${btn.dataset.oid}/items/${btn.dataset.iid}`, { method: "DELETE" });
+          toast(t("msg_deleted"), "ok");
+          await refreshRoleData();
+          render();
+        } catch (err) { toast(errText(err.message), "err"); }
+      };
+    });
+
+    document.querySelectorAll(".edit-it-price").forEach((btn) => {
+      btn.onclick = () => {
+        openPricePickerModal(btn.dataset.name, async (price, currency) => {
+          try {
+            await api(`/api/admin/orders/${btn.dataset.oid}/items/${btn.dataset.iid}/price`, {
+              method: "PUT",
+              body: JSON.stringify({ price, currency }),
+            });
+            toast(t("msg_saved"), "ok");
+            await refreshRoleData();
+            render();
+          } catch (err) { toast(errText(err.message), "err"); }
+        });
+      };
+    });
+
+    document.querySelectorAll(".add-order-svc-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const oid = Number(btn.dataset.oid);
+        const pickedSvc = new Set();
+        openModal(t("add_work"), `
+          <div class="stack" style="margin-bottom:12px">
+            ${ad.services.map((s) => `
+              <button type="button" class="pick-btn" data-add-sid="${s.id}">
+                <span>${esc(svcName(s))}</span>
+                <span class="pill pill-yellow">${fmtAmt(s.price)} ${esc(curLabel(s.currency))}</span>
+              </button>
+            `).join("")}
+          </div>
+          <div class="field">
+            <label>${esc(t("custom_services_label"))}</label>
+            <input class="input" id="extra-custom-inp" placeholder="${esc(t("custom_services_ph"))}" />
+          </div>
+          <button type="button" class="btn btn-primary btn-block" id="btn-save-extra-svcs">${esc(t("save"))}</button>
+        `, (bodyEl) => {
+          bodyEl.querySelectorAll("[data-add-sid]").forEach((b) => {
+            b.onclick = () => {
+              const sid = Number(b.dataset.addSid);
+              if (pickedSvc.has(sid)) { pickedSvc.delete(sid); b.classList.remove("selected"); }
+              else { pickedSvc.add(sid); b.classList.add("selected"); }
+            };
+          });
+          bodyEl.querySelector("#btn-save-extra-svcs").onclick = async () => {
+            const raw = bodyEl.querySelector("#extra-custom-inp").value.trim();
+            let customList = [];
+            if (raw) {
+              try {
+                const res = await api("/api/admin/orders/parse-custom", { method: "POST", body: JSON.stringify({ text: raw }) });
+                customList = res.items;
+              } catch (err) { toast(errText(err.message), "err"); return; }
+            }
+            if (!pickedSvc.size && !customList.length) { toast(errText("no_services"), "err"); return; }
+            const nextStep = () => {
+              const unpriced = customList.find((c) => !c.price);
+              if (!unpriced) {
+                api(`/api/admin/orders/${oid}/items`, {
+                  method: "POST",
+                  body: JSON.stringify({ service_ids: Array.from(pickedSvc), custom_services: customList }),
+                }).then(async () => {
+                  closeModal();
+                  toast(t("msg_saved"), "ok");
+                  await refreshRoleData();
+                  render();
+                }).catch((e) => toast(errText(e.message), "err"));
+                return;
+              }
+              openPricePickerModal(unpriced.name, (price, currency) => {
+                unpriced.price = price;
+                unpriced.currency = currency;
+                nextStep();
+              });
+            };
+            closeModal();
+            nextStep();
+          };
+        });
+      };
+    });
+  }
+
+  // ---- 5) Reports & Worker Monthly Stats ----
+  function renderReportCard(title, rep) {
+    const inc = (rep.income || []).map((r) => `${fmtAmt(r.total)} ${curLabel(r.currency)}`).join(" · ") || `0 ${t("rub")}`;
+    return `
+      <div class="card">
+        <div style="font-weight:800;margin-bottom:8px">${esc(title)}</div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+          <span style="color:var(--text-muted)">${esc(t("arrived_cars"))}:</span>
+          <strong>${rep.arrived || 0}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+          <span style="color:var(--text-muted)">${esc(t("done_cars"))}:</span>
+          <strong>${rep.done || 0}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding-top:8px;border-top:1px solid var(--border)">
+          <span style="color:var(--text-muted)">💰 ${esc(t("income"))}:</span>
+          <span class="stat-value" style="font-size:22px">${esc(inc)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminReports(ad) {
+    return `
+      <div class="stats-grid">
+        ${renderReportCard(`${t("report_today")} (${ad.today_label})`, ad.reports.today)}
+        ${renderReportCard(`${t("report_month")} (${ad.month_label})`, ad.reports.month)}
+        ${renderReportCard(t("report_all"), ad.reports.all)}
+      </div>
+      <h2 class="section-title">${esc(t("workers_month_stats"))}</h2>
+      <div class="stack">
+        ${ad.workers.map((w) => `
+          <button type="button" class="pick-btn wstat-btn" data-wid="${w.id}">
+            <span>👷 ${esc(w.full_name)} — ${esc(w.specialty)}</span>
+            <span class="pill pill-yellow">📊</span>
+          </button>
+        `).join("")}
+      </div>
+    `;
+  }
+
+  function bindAdminReports() {
+    document.querySelectorAll(".wstat-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await api(`/api/admin/workers/${btn.dataset.wid}/stats`);
+          const st = res.stats;
+          const inc = (st.income || []).map((r) => `${fmtAmt(r.total)} ${curLabel(r.currency)}`).join(" · ") || "0";
+          openModal(`${res.worker.full_name} (${res.month})`, `
+            <div class="stack">
+              <div class="card" style="margin:0">
+                <div>📅 ${esc(t("days_came"))}: <strong>${st.days_came}</strong></div>
+                <div>⏱️ ${esc(t("worked_time"))}: <strong>${esc(fmtDur(st.worked_seconds))}</strong></div>
+                <div>🚗 ${esc(t("cars_repaired"))}: <strong>${st.cars_done}</strong></div>
+                <div style="margin-top:8px">💰 ${esc(t("worker_income"))}: <span class="stat-value" style="font-size:20px">${esc(inc)}</span></div>
+              </div>
+            </div>
+          `);
+        } catch (err) { toast(errText(err.message), "err"); }
+      };
+    });
+  }
+
+  // ---- 6) Attendance ----
+  function renderAdminAttendance(ad) {
+    if (!ad.attendance.length) return `<div class="empty-box">${esc(t("attendance_empty"))}</div>`;
+    return `
+      <h2 class="section-title">🎥 ${esc(t("nav_attendance"))}</h2>
+      ${ad.attendance.map((ev) => `
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <strong>${esc(ev.worker_name)}</strong> (${esc(ev.worker_specialty)})
+              <div style="color:var(--text-muted);font-size:14px">${esc(ev.event_time_local || "")}</div>
+            </div>
+            <span class="pill ${ev.event_type === "arrived" ? "pill-green" : "pill-red"}">
+              ${esc(ev.event_type === "arrived" ? t("arrived_event") : t("left_event"))}
+            </span>
+          </div>
+          ${ev.event_type === "left" ? `
+            <div style="margin-top:8px;font-size:14px;color:var(--text-muted)">
+              ⏱️ ${esc(t("worked_time"))}: <strong>${esc(fmtDur(ev.duration_sec))}</strong>
+            </div>
+          ` : ""}
+          ${ev.video_file ? `
+            <video class="att-video-player" controls playsinline preload="metadata" src="/api/admin/videos/${encodeURIComponent(ev.video_file)}"></video>
+          ` : ""}
+        </div>
+      `).join("")}
+    `;
+  }
+
+  // ---- 7) Workers ----
+  function renderAdminWorkers(ad) {
+    return `
+      <div class="section-title">
+        <span>👥 ${esc(t("nav_workers"))} (${ad.workers.length})</span>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-new-worker">${esc(t("add_worker"))}</button>
+      </div>
+      <div class="stack">
+        ${ad.workers.map((w) => `
+          <div class="card" style="margin:0">
+            <div class="row-between">
+              <div>
+                <div style="font-weight:900;font-size:17px">${esc(w.full_name)}</div>
+                <div style="color:var(--text-muted)">🔧 ${esc(w.specialty)} · 🔑 <code>${esc(w.login)}</code>${w.phone ? ` · 📱 +${esc(w.phone)}` : ""}</div>
+              </div>
+              <span class="pill ${w.at_work ? "pill-green" : "pill-muted"}">${esc(w.at_work ? t("at_work_badge") : t("off_work_badge"))}</span>
+            </div>
+            <div class="btn-row" style="margin-top:10px">
+              <button type="button" class="btn btn-secondary btn-sm edit-wrk-btn" data-wid="${w.id}">✏️ ${esc(t("edit_btn"))}</button>
+              <button type="button" class="btn btn-danger btn-sm del-wrk-btn" data-wid="${w.id}">🗑️ ${esc(t("delete_btn"))}</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+  }
+
+  function bindAdminWorkers(ad) {
+    const openWorkerForm = (existing = null) => {
+      openModal(existing ? t("edit_btn") : t("add_worker"), `
+        <form id="worker-form">
+          <div class="field"><label>${esc(t("full_name"))}</label><input class="input" id="wf-name" value="${esc(existing ? existing.full_name : "")}" required /></div>
+          <div class="field"><label>${esc(t("specialty"))}</label><input class="input" id="wf-spec" value="${esc(existing ? existing.specialty : "")}" required /></div>
+          <div class="field"><label>${esc(t("phone_opt"))}</label><input class="input" id="wf-phone" value="${esc(existing && existing.phone ? "+" + existing.phone : "")}" /></div>
+          <div class="field"><label>${esc(t("login_label"))}</label><input class="input" id="wf-login" value="${esc(existing ? existing.login : "")}" required /></div>
+          <div class="field"><label>${esc(existing ? t("new_password_opt") : t("password_label"))}</label><input class="input" type="text" id="wf-pw" ${existing ? "" : "required"} /></div>
+          <button type="submit" class="btn btn-primary btn-block">${esc(t("save"))}</button>
+        </form>
+      `, (bodyEl) => {
+        bodyEl.querySelector("#worker-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const payload = {
+            full_name: bodyEl.querySelector("#wf-name").value,
+            specialty: bodyEl.querySelector("#wf-spec").value,
+            phone: bodyEl.querySelector("#wf-phone").value,
+            login: bodyEl.querySelector("#wf-login").value,
+            password: bodyEl.querySelector("#wf-pw").value,
+          };
+          try {
+            if (existing) {
+              await api(`/api/admin/workers/${existing.id}`, { method: "PUT", body: JSON.stringify(payload) });
+            } else {
+              await api("/api/admin/workers", { method: "POST", body: JSON.stringify(payload) });
+            }
+            closeModal();
+            toast(t("msg_saved"), "ok");
+            await refreshRoleData();
+            render();
+          } catch (err) { toast(errText(err.message), "err"); }
+        };
+      });
+    };
+
+    document.getElementById("btn-new-worker").onclick = () => openWorkerForm(null);
+    document.querySelectorAll(".edit-wrk-btn").forEach((btn) => {
+      btn.onclick = () => openWorkerForm(ad.workers.find((w) => w.id === Number(btn.dataset.wid)));
+    });
+    document.querySelectorAll(".del-wrk-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm(t("confirm_delete_worker"))) return;
+        try {
+          await api(`/api/admin/workers/${btn.dataset.wid}`, { method: "DELETE" });
+          toast(t("msg_deleted"), "ok");
+          await refreshRoleData();
+          render();
+        } catch (err) { toast(errText(err.message), "err"); }
+      };
+    });
+  }
+
+  // ---- 8) Services ----
+  function renderAdminServices(ad) {
+    return `
+      <div class="section-title">
+        <span>🧾 ${esc(t("nav_services"))} (${ad.services.length})</span>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-new-svc">${esc(t("add_service"))}</button>
+      </div>
+      <div class="stack">
+        ${ad.services.map((s) => `
+          <div class="card" style="margin:0">
+            <div class="row-between">
+              <div>
+                <div style="font-weight:900;font-size:17px">${esc(svcName(s))}</div>
+                <div style="font-size:13px;color:var(--text-muted)">UZ: ${esc(s.name_uz || s.name)} · RU: ${esc(s.name_ru || s.name)}</div>
+              </div>
+              <span class="pill pill-yellow">${fmtAmt(s.price)} ${esc(curLabel(s.currency))}</span>
+            </div>
+            <div class="btn-row" style="margin-top:10px">
+              <button type="button" class="btn btn-secondary btn-sm edit-svc-btn" data-sid="${s.id}">✏️ ${esc(t("edit_btn"))}</button>
+              <button type="button" class="btn btn-danger btn-sm del-svc-btn" data-sid="${s.id}">🗑️ ${esc(t("delete_btn"))}</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+  }
+
+  function bindAdminServices(ad) {
+    const openServiceForm = (existing = null) => {
+      openModal(existing ? t("edit_btn") : t("add_service"), `
+        <form id="svc-form">
+          <div class="field"><label>${esc(t("name_uz"))}</label><input class="input" id="sf-uz" value="${esc(existing ? (existing.name_uz || existing.name) : "")}" required /></div>
+          <div class="field"><label>${esc(t("name_ru"))}</label><input class="input" id="sf-ru" value="${esc(existing ? (existing.name_ru || existing.name) : "")}" required /></div>
+          <div class="field"><label>${esc(t("price_label"))} (${esc(t("rub"))})</label>
+            <div class="price-grid" style="margin-bottom:8px">
+              ${state.presetPrices.slice(0, 8).map((p) => `
+                <button type="button" class="price-btn sf-preset" data-p="${p}">${fmtAmt(p)} ${esc(t("rub"))}</button>
+              `).join("")}
+            </div>
+            <input class="input" type="number" id="sf-price" value="${esc(existing ? existing.price : "")}" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">${esc(t("save"))}</button>
+        </form>
+      `, (bodyEl) => {
+        bodyEl.querySelectorAll(".sf-preset").forEach((b) => {
+          b.onclick = () => {
+            bodyEl.querySelector("#sf-price").value = b.dataset.p;
+          };
+        });
+        bodyEl.querySelector("#svc-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const payload = {
+            name_uz: bodyEl.querySelector("#sf-uz").value,
+            name_ru: bodyEl.querySelector("#sf-ru").value,
+            price: Number(bodyEl.querySelector("#sf-price").value),
+            currency: "RUB",
+          };
+          try {
+            if (existing) {
+              await api(`/api/admin/services/${existing.id}`, { method: "PUT", body: JSON.stringify(payload) });
+            } else {
+              await api("/api/admin/services", { method: "POST", body: JSON.stringify(payload) });
+            }
+            closeModal();
+            toast(t("msg_saved"), "ok");
+            await refreshRoleData();
+            render();
+          } catch (err) { toast(errText(err.message), "err"); }
+        };
+      });
+    };
+
+    document.getElementById("btn-new-svc").onclick = () => openServiceForm(null);
+    document.querySelectorAll(".edit-svc-btn").forEach((btn) => {
+      btn.onclick = () => openServiceForm(ad.services.find((s) => s.id === Number(btn.dataset.sid)));
+    });
+    document.querySelectorAll(".del-svc-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm(t("confirm_delete_service"))) return;
+        try {
+          await api(`/api/admin/services/${btn.dataset.sid}`, { method: "DELETE" });
+          toast(t("msg_deleted"), "ok");
+          await refreshRoleData();
+          render();
+        } catch (err) { toast(errText(err.message), "err"); }
+      };
+    });
+  }
+
+  function render() {
+    document.documentElement.lang = state.lang;
+    if (!state.user) renderLogin();
+    else if (state.user.role === "admin") renderAdmin();
+    else renderWorker();
+  }
+
+  boot();
+})();

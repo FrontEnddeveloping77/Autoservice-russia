@@ -1,0 +1,941 @@
+import os
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+
+import aiosqlite
+
+from auth import hash_password, verify_password
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS workers (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name     TEXT NOT NULL,
+    specialty     TEXT NOT NULL,
+    phone         TEXT,
+    login         TEXT NOT NULL,
+    login_key     TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    is_active     INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS services (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    name_key    TEXT NOT NULL,
+    name_uz     TEXT,
+    name_ru     TEXT,
+    price       INTEGER NOT NULL CHECK (price > 0),
+    currency    TEXT NOT NULL CHECK (currency IN ('RUB', 'UZS')),
+    is_active   INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL,
+    UNIQUE (name_key, currency)
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    car_plate   TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'new'
+                CHECK (status IN ('new', 'in_progress', 'done', 'cancelled')),
+    created_at  TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS order_items (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id             INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    service_id           INTEGER REFERENCES services(id),
+    worker_id            INTEGER REFERENCES workers(id),
+    service_name         TEXT NOT NULL,
+    price                INTEGER NOT NULL CHECK (price > 0),
+    currency             TEXT NOT NULL CHECK (currency IN ('RUB', 'UZS')),
+    status               TEXT NOT NULL DEFAULT 'in_progress'
+                         CHECK (status IN ('in_progress', 'done')),
+    worker_reported_done INTEGER NOT NULL DEFAULT 0,
+    finished_at          TEXT
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id    INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    amount      INTEGER NOT NULL CHECK (amount > 0),
+    currency    TEXT NOT NULL CHECK (currency IN ('RUB', 'UZS')),
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS worker_shifts (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    worker_id     INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    arrived_at    TEXT NOT NULL,
+    left_at       TEXT,
+    arrived_video TEXT,
+    left_video    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS daily_stats (
+    stat_date   TEXT PRIMARY KEY,
+    arrived     INTEGER NOT NULL DEFAULT 0,
+    done        INTEGER NOT NULL DEFAULT 0,
+    rub_total   INTEGER NOT NULL DEFAULT 0,
+    uzs_total   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS worker_daily_stats (
+    worker_id      INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    stat_date      TEXT NOT NULL,
+    came           INTEGER NOT NULL DEFAULT 0,
+    worked_seconds INTEGER NOT NULL DEFAULT 0,
+    cars_done      INTEGER NOT NULL DEFAULT 0,
+    rub_total      INTEGER NOT NULL DEFAULT 0,
+    uzs_total      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (worker_id, stat_date)
+);
+
+CREATE TABLE IF NOT EXISTS attendance_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    worker_id   INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    event_type  TEXT NOT NULL CHECK (event_type IN ('arrived', 'left')),
+    event_at    TEXT NOT NULL,
+    duration_sec INTEGER,
+    done_count  INTEGER,
+    active_count INTEGER,
+    video_file  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_created   ON orders(created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_finished  ON orders(finished_at);
+CREATE INDEX IF NOT EXISTS idx_payments_created ON payments(created_at);
+CREATE INDEX IF NOT EXISTS idx_worker_shifts_worker ON worker_shifts(worker_id, left_at);
+CREATE INDEX IF NOT EXISTS idx_att_events_at ON attendance_events(event_at);
+"""
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Database:
+    def __init__(self, path: str, upload_dir: str):
+        self.path = path
+        self.upload_dir = upload_dir
+        self._conn = None
+
+    async def connect(self) -> None:
+        db_dir = os.path.dirname(self.path)
+        if db_dir:
+            os.makedirs(db_dir, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.path)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA foreign_keys = ON")
+        await self._conn.execute("PRAGMA journal_mode = WAL")
+        await self._conn.executescript(SCHEMA)
+        await self._conn.commit()
+
+    async def close(self) -> None:
+        if self._conn:
+            await self._conn.close()
+
+    async def _one(self, sql: str, params=()):
+        cur = await self._conn.execute(sql, params)
+        row = await cur.fetchone()
+        await cur.close()
+        return dict(row) if row else None
+
+    async def _all(self, sql: str, params=()):
+        cur = await self._conn.execute(sql, params)
+        rows = await cur.fetchall()
+        await cur.close()
+        return [dict(r) for r in rows]
+
+    # ---------- ishchilar (login/parol bilan) ----------
+    async def add_worker(self, full_name: str, specialty: str, login: str, password: str, phone: str | None = None):
+        login_clean = login.strip()
+        login_key = login_clean.casefold()
+        pw_hash = hash_password(password)
+        existing = await self._one("SELECT * FROM workers WHERE login_key = ?", (login_key,))
+        if existing:
+            if existing["is_active"]:
+                return None
+            await self._conn.execute(
+                "UPDATE workers SET full_name = ?, specialty = ?, phone = ?, login = ?, password_hash = ?, is_active = 1 "
+                "WHERE id = ?",
+                (full_name, specialty, phone, login_clean, pw_hash, existing["id"]),
+            )
+            await self._conn.commit()
+            return existing["id"]
+
+        try:
+            cur = await self._conn.execute(
+                "INSERT INTO workers (full_name, specialty, phone, login, login_key, password_hash, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (full_name, specialty, phone, login_clean, login_key, pw_hash, utcnow()),
+            )
+            await self._conn.commit()
+            return cur.lastrowid
+        except sqlite3.IntegrityError:
+            return None
+
+    async def authenticate_worker(self, login: str, password: str):
+        login_key = (login or "").strip().casefold()
+        if not login_key or not password:
+            return None
+        worker = await self._one(
+            "SELECT * FROM workers WHERE login_key = ? AND is_active = 1",
+            (login_key,),
+        )
+        if not worker or not verify_password(password, worker["password_hash"]):
+            return None
+        return worker
+
+    async def get_worker(self, worker_id: int):
+        return await self._one("SELECT * FROM workers WHERE id = ? AND is_active = 1", (worker_id,))
+
+    async def list_workers(self, tz=None):
+        workers = await self._all(
+            "SELECT id, full_name, specialty, phone, login, created_at "
+            "FROM workers WHERE is_active = 1 ORDER BY full_name"
+        )
+        if tz is not None:
+            today_start_utc = (
+                datetime.now(tz)
+                .replace(hour=0, minute=0, second=0, microsecond=0)
+                .astimezone(timezone.utc)
+                .strftime("%Y-%m-%d %H:%M:%S")
+            )
+            open_shifts = await self._all(
+                "SELECT DISTINCT worker_id FROM worker_shifts WHERE arrived_at >= ? AND left_at IS NULL",
+                (today_start_utc,),
+            )
+            at_work_ids = {r["worker_id"] for r in open_shifts}
+            for w in workers:
+                w["at_work"] = w["id"] in at_work_ids
+        return workers
+
+    async def update_worker(self, worker_id: int, **fields) -> bool:
+        updates = {}
+        if "full_name" in fields and fields["full_name"]:
+            updates["full_name"] = fields["full_name"]
+        if "specialty" in fields and fields["specialty"]:
+            updates["specialty"] = fields["specialty"]
+        if "phone" in fields:
+            updates["phone"] = fields["phone"]
+        if "login" in fields and fields["login"]:
+            login_clean = fields["login"].strip()
+            updates["login"] = login_clean
+            updates["login_key"] = login_clean.casefold()
+        if "password" in fields and fields["password"]:
+            updates["password_hash"] = hash_password(fields["password"])
+        if not updates:
+            return False
+        try:
+            set_clause = ", ".join(f"{k} = ?" for k in updates)
+            cur = await self._conn.execute(
+                f"UPDATE workers SET {set_clause} WHERE id = ? AND is_active = 1",
+                (*updates.values(), worker_id),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.IntegrityError:
+            return False
+
+    async def deactivate_worker(self, worker_id: int) -> bool:
+        cur = await self._conn.execute(
+            "UPDATE workers SET is_active = 0 WHERE id = ? AND is_active = 1",
+            (worker_id,),
+        )
+        await self._conn.commit()
+        return cur.rowcount > 0
+
+    # ---------- xizmatlar ----------
+    async def add_service(self, name_uz: str, name_ru: str, price: int, currency: str):
+        try:
+            cur = await self._conn.execute(
+                "INSERT INTO services (name, name_key, name_uz, name_ru, price, currency, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (name_uz, name_uz.casefold(), name_uz, name_ru, price, currency, utcnow()),
+            )
+            await self._conn.commit()
+            return cur.lastrowid
+        except sqlite3.IntegrityError:
+            return None
+
+    async def list_services(self):
+        return await self._all("SELECT * FROM services WHERE is_active = 1 ORDER BY name_key, currency")
+
+    async def get_service(self, service_id: int):
+        return await self._one("SELECT * FROM services WHERE id = ? AND is_active = 1", (service_id,))
+
+    async def update_service(self, service_id: int, **fields) -> bool:
+        allowed = {"name", "name_key", "name_uz", "name_ru", "price", "currency"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return False
+        try:
+            set_clause = ", ".join(f"{k} = ?" for k in updates)
+            cur = await self._conn.execute(
+                f"UPDATE services SET {set_clause} WHERE id = ? AND is_active = 1",
+                (*updates.values(), service_id),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.IntegrityError:
+            return False
+
+    async def deactivate_service(self, service_id: int) -> bool:
+        cur = await self._conn.execute(
+            "UPDATE services SET is_active = 0 WHERE id = ? AND is_active = 1",
+            (service_id,),
+        )
+        await self._conn.commit()
+        return cur.rowcount > 0
+
+    # ---------- mashinalar, navbat va biriktirish ----------
+    async def create_car_order(self, car_plate: str, service_ids: list, custom_services: list):
+        items_to_insert = []
+        for service_id in service_ids:
+            service = await self.get_service(service_id)
+            if service:
+                items_to_insert.append((
+                    service_id,
+                    service.get("name_uz") or service["name"],
+                    service["price"],
+                    service["currency"],
+                ))
+        for custom in custom_services:
+            items_to_insert.append((None, custom["name"], custom["price"], custom["currency"]))
+
+        if not items_to_insert:
+            return None
+
+        cur = await self._conn.execute(
+            "INSERT INTO orders (car_plate, status, created_at) VALUES (?, 'new', ?)",
+            (car_plate, utcnow()),
+        )
+        order_id = cur.lastrowid
+        for service_id, service_name, price, currency in items_to_insert:
+            await self._conn.execute(
+                "INSERT INTO order_items (order_id, service_id, worker_id, service_name, price, currency, status) "
+                "VALUES (?, ?, NULL, ?, ?, ?, 'in_progress')",
+                (order_id, service_id, service_name, price, currency),
+            )
+        await self._conn.commit()
+        return await self.get_order_full(order_id)
+
+    async def get_order(self, order_id: int):
+        return await self._one("SELECT * FROM orders WHERE id = ?", (order_id,))
+
+    async def get_order_full(self, order_id: int):
+        order = await self.get_order(order_id)
+        if not order:
+            return None
+        order["items"] = await self._all(
+            "SELECT oi.*, w.full_name AS worker_name, w.specialty AS worker_specialty, "
+            "s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
+            "FROM order_items oi "
+            "LEFT JOIN workers w ON w.id = oi.worker_id "
+            "LEFT JOIN services s ON s.id = oi.service_id "
+            "WHERE oi.order_id = ? ORDER BY oi.id",
+            (order_id,),
+        )
+        return order
+
+    async def list_queued_cars(self):
+        orders = await self._all(
+            "SELECT o.*, "
+            "EXISTS ("
+            "  SELECT 1 FROM order_items oi "
+            "  WHERE oi.order_id = o.id AND oi.worker_id IS NOT NULL AND oi.status = 'in_progress'"
+            ") AS is_repairing, "
+            "(SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id AND oi.worker_id IS NULL AND oi.status = 'in_progress') AS unassigned_count "
+            "FROM orders o "
+            "WHERE o.status IN ('new', 'in_progress') "
+            "ORDER BY o.created_at ASC, o.id ASC"
+        )
+        for order in orders:
+            order["items"] = await self._all(
+                "SELECT oi.*, w.full_name AS worker_name, s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
+                "FROM order_items oi "
+                "LEFT JOIN workers w ON w.id = oi.worker_id "
+                "LEFT JOIN services s ON s.id = oi.service_id "
+                "WHERE oi.order_id = ? ORDER BY oi.id",
+                (order["id"],),
+            )
+        return orders
+
+    async def assign_order_items_to_worker(self, order_id: int, worker_id: int, item_ids: list) -> list:
+        assigned = []
+        for item_id in item_ids:
+            cur = await self._conn.execute(
+                "UPDATE order_items SET worker_id = ?, worker_reported_done = 0 "
+                "WHERE id = ? AND order_id = ? AND worker_id IS NULL AND status = 'in_progress'",
+                (worker_id, item_id, order_id),
+            )
+            if cur.rowcount > 0:
+                row = await self._one(
+                    "SELECT oi.*, s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
+                    "FROM order_items oi LEFT JOIN services s ON s.id = oi.service_id "
+                    "WHERE oi.id = ?",
+                    (item_id,),
+                )
+                if row:
+                    assigned.append(row)
+        if assigned:
+            await self._conn.execute(
+                "UPDATE orders SET status = 'in_progress' WHERE id = ? AND status = 'new'",
+                (order_id,),
+            )
+        await self._conn.commit()
+        return assigned
+
+    async def list_repairing_orders_with_items(self):
+        orders = await self._all(
+            "SELECT o.* FROM orders o "
+            "WHERE o.status IN ('new', 'in_progress') "
+            "AND EXISTS ("
+            "  SELECT 1 FROM order_items oi "
+            "  WHERE oi.order_id = o.id AND oi.worker_id IS NOT NULL AND oi.status = 'in_progress'"
+            ") "
+            "ORDER BY o.created_at ASC, o.id ASC"
+        )
+        for order in orders:
+            order["repairing_items"] = await self._all(
+                "SELECT oi.*, w.full_name AS worker_name, w.specialty AS worker_specialty, "
+                "s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
+                "FROM order_items oi "
+                "JOIN workers w ON w.id = oi.worker_id "
+                "LEFT JOIN services s ON s.id = oi.service_id "
+                "WHERE oi.order_id = ? AND oi.worker_id IS NOT NULL AND oi.status = 'in_progress' "
+                "ORDER BY oi.id",
+                (order["id"],),
+            )
+        return orders
+
+    async def list_worker_assigned_items(self, worker_id: int):
+        return await self._all(
+            "SELECT oi.*, o.car_plate, s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
+            "FROM order_items oi "
+            "JOIN orders o ON o.id = oi.order_id "
+            "LEFT JOIN services s ON s.id = oi.service_id "
+            "WHERE oi.worker_id = ? AND oi.status = 'in_progress' AND o.status IN ('new', 'in_progress') "
+            "ORDER BY o.created_at ASC, oi.id ASC",
+            (worker_id,),
+        )
+
+    async def mark_item_worker_reported_done(self, item_id: int, worker_id: int):
+        item = await self._one(
+            "SELECT oi.*, o.car_plate FROM order_items oi "
+            "JOIN orders o ON o.id = oi.order_id "
+            "WHERE oi.id = ? AND oi.worker_id = ? AND oi.status = 'in_progress'",
+            (item_id, worker_id),
+        )
+        if not item:
+            return None
+        if item.get("worker_reported_done"):
+            return {**item, "already_reported": True}
+        await self._conn.execute(
+            "UPDATE order_items SET worker_reported_done = 1 WHERE id = ?",
+            (item_id,),
+        )
+        await self._conn.commit()
+        return {**item, "worker_reported_done": 1, "already_reported": False}
+
+    async def confirm_order_item_done(self, item_id: int):
+        item = await self._one(
+            "SELECT oi.*, o.car_plate, w.full_name AS worker_name "
+            "FROM order_items oi "
+            "JOIN orders o ON o.id = oi.order_id "
+            "LEFT JOIN workers w ON w.id = oi.worker_id "
+            "WHERE oi.id = ? AND oi.status = 'in_progress'",
+            (item_id,),
+        )
+        if not item:
+            return None
+        now = utcnow()
+        await self._conn.execute(
+            "UPDATE order_items SET status = 'done', finished_at = ? WHERE id = ?",
+            (now, item_id),
+        )
+        completed_order = await self._finalize_order_if_all_done(item["order_id"], now)
+        await self._conn.commit()
+        item["completed_order"] = completed_order
+        return item
+
+    async def _finalize_order_if_all_done(self, order_id: int, now: str) -> bool:
+        pending = await self._one(
+            "SELECT COUNT(*) AS c FROM order_items WHERE order_id = ? AND status = 'in_progress'",
+            (order_id,),
+        )
+        if not pending or pending["c"] > 0:
+            return False
+        await self._conn.execute(
+            "UPDATE orders SET status = 'done', finished_at = ? WHERE id = ?",
+            (now, order_id),
+        )
+        existing = await self._one("SELECT id FROM payments WHERE order_id = ? LIMIT 1", (order_id,))
+        if not existing:
+            totals = await self._all(
+                "SELECT currency, SUM(price) AS total FROM order_items WHERE order_id = ? GROUP BY currency",
+                (order_id,),
+            )
+            for total in totals:
+                await self._conn.execute(
+                    "INSERT INTO payments (order_id, amount, currency, created_at) VALUES (?, ?, ?, ?)",
+                    (order_id, total["total"], total["currency"], now),
+                )
+        return True
+
+    async def update_order_plate(self, order_id: int, car_plate: str) -> bool:
+        cur = await self._conn.execute(
+            "UPDATE orders SET car_plate = ? WHERE id = ? AND status IN ('new', 'in_progress')",
+            (car_plate, order_id),
+        )
+        await self._conn.commit()
+        return cur.rowcount > 0
+
+    async def update_order_item_price(self, item_id: int, order_id: int, price: int, currency: str) -> bool:
+        cur = await self._conn.execute(
+            "UPDATE order_items SET price = ?, currency = ? "
+            "WHERE id = ? AND order_id = ? AND status = 'in_progress'",
+            (price, currency, item_id, order_id),
+        )
+        await self._conn.commit()
+        return cur.rowcount > 0
+
+    async def delete_order_item(self, item_id: int, order_id: int) -> str:
+        item = await self._one(
+            "SELECT id FROM order_items WHERE id = ? AND order_id = ? AND status = 'in_progress'",
+            (item_id, order_id),
+        )
+        if not item:
+            return "not_found"
+        cnt = await self._one("SELECT COUNT(*) AS c FROM order_items WHERE order_id = ?", (order_id,))
+        if cnt and cnt["c"] <= 1:
+            return "last"
+        await self._conn.execute("DELETE FROM order_items WHERE id = ?", (item_id,))
+        await self._finalize_order_if_all_done(order_id, utcnow())
+        await self._conn.commit()
+        return "ok"
+
+    async def add_items_to_order(self, order_id: int, service_ids: list, custom_services: list) -> int:
+        order = await self._one(
+            "SELECT * FROM orders WHERE id = ? AND status IN ('new', 'in_progress')",
+            (order_id,),
+        )
+        if not order:
+            return 0
+        items_to_insert = []
+        for service_id in service_ids:
+            service = await self.get_service(service_id)
+            if service:
+                items_to_insert.append((
+                    service_id,
+                    service.get("name_uz") or service["name"],
+                    service["price"],
+                    service["currency"],
+                ))
+        for custom in custom_services:
+            items_to_insert.append((None, custom["name"], custom["price"], custom["currency"]))
+        if not items_to_insert:
+            return 0
+        for service_id, service_name, price, currency in items_to_insert:
+            await self._conn.execute(
+                "INSERT INTO order_items (order_id, service_id, worker_id, service_name, price, currency, status) "
+                "VALUES (?, ?, NULL, ?, ?, ?, 'in_progress')",
+                (order_id, service_id, service_name, price, currency),
+            )
+        await self._conn.commit()
+        return len(items_to_insert)
+
+    async def delete_order(self, order_id: int) -> bool:
+        cur = await self._conn.execute(
+            "DELETE FROM orders WHERE id = ? AND status IN ('new', 'in_progress')",
+            (order_id,),
+        )
+        await self._conn.commit()
+        return cur.rowcount > 0
+
+    # ---------- ishchi keldi-ketdi (video bilan) ----------
+    async def is_worker_at_work(self, worker_id: int, tz) -> bool:
+        today_start_utc = (
+            datetime.now(tz)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .astimezone(timezone.utc)
+            .strftime("%Y-%m-%d %H:%M:%S")
+        )
+        row = await self._one(
+            "SELECT 1 FROM worker_shifts WHERE worker_id = ? AND arrived_at >= ? AND left_at IS NULL LIMIT 1",
+            (worker_id, today_start_utc),
+        )
+        return row is not None
+
+    async def record_worker_arrival(self, worker_id: int, video_file: str | None = None) -> str:
+        now = utcnow()
+        await self._conn.execute(
+            "INSERT INTO worker_shifts (worker_id, arrived_at, arrived_video) VALUES (?, ?, ?)",
+            (worker_id, now, video_file),
+        )
+        await self._conn.execute(
+            "INSERT INTO attendance_events (worker_id, event_type, event_at, video_file) VALUES (?, 'arrived', ?, ?)",
+            (worker_id, now, video_file),
+        )
+        await self._conn.commit()
+        return now
+
+    async def record_worker_leave(self, worker_id: int, video_file: str | None = None) -> dict:
+        now = utcnow()
+        shift = await self._one(
+            "SELECT * FROM worker_shifts WHERE worker_id = ? AND left_at IS NULL ORDER BY id DESC LIMIT 1",
+            (worker_id,),
+        )
+        duration_sec = 0
+        if shift:
+            await self._conn.execute(
+                "UPDATE worker_shifts SET left_at = ?, left_video = ? WHERE worker_id = ? AND left_at IS NULL",
+                (now, video_file, worker_id),
+            )
+            a_dt = datetime.strptime(shift["arrived_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            l_dt = datetime.strptime(now, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            duration_sec = max(0, int((l_dt - a_dt).total_seconds()))
+            done_row = await self._one(
+                "SELECT COUNT(*) AS c FROM order_items "
+                "WHERE worker_id = ? AND status = 'done' AND finished_at >= ? AND finished_at <= ?",
+                (worker_id, shift["arrived_at"], now),
+            )
+        else:
+            done_row = await self._one(
+                "SELECT COUNT(*) AS c FROM order_items WHERE worker_id = ? AND status = 'done'",
+                (worker_id,),
+            )
+        active_row = await self._one(
+            "SELECT COUNT(*) AS c FROM order_items WHERE worker_id = ? AND status = 'in_progress'",
+            (worker_id,),
+        )
+        done_count = done_row["c"] if done_row else 0
+        active_count = active_row["c"] if active_row else 0
+        await self._conn.execute(
+            "INSERT INTO attendance_events (worker_id, event_type, event_at, duration_sec, done_count, active_count, video_file) "
+            "VALUES (?, 'left', ?, ?, ?, ?, ?)",
+            (worker_id, now, duration_sec, done_count, active_count, video_file),
+        )
+        await self._conn.commit()
+        return {
+            "arrived_at": shift["arrived_at"] if shift else None,
+            "left_at": now,
+            "duration_sec": duration_sec,
+            "done_count": done_count,
+            "active_count": active_count,
+        }
+
+    async def list_today_attendance_events(self, tz):
+        cutoff_2d_utc = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+        return await self._all(
+            "SELECT ae.*, w.full_name AS worker_name, w.specialty AS worker_specialty, w.phone AS worker_phone "
+            "FROM attendance_events ae "
+            "JOIN workers w ON w.id = ae.worker_id "
+            "WHERE ae.event_at >= ? "
+            "ORDER BY ae.id DESC LIMIT 50",
+            (cutoff_2d_utc,),
+        )
+
+    async def cleanup_expired_videos(self, max_age_days: int = 2) -> dict:
+        """Ikki kundan oshgan keldi-ketdi yozuvlari va video fayllarini DB hamda diskdan to'liq o'chiradi."""
+        cutoff_utc = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).strftime("%Y-%m-%d %H:%M:%S")
+        expired_events = await self._all(
+            "SELECT id, video_file FROM attendance_events WHERE event_at < ?",
+            (cutoff_utc,),
+        )
+        expired_files = {ev["video_file"] for ev in expired_events if ev.get("video_file")}
+        ev_cur = await self._conn.execute("DELETE FROM attendance_events WHERE event_at < ?", (cutoff_utc,))
+        await self._conn.commit()
+        if ev_cur.rowcount > 0:
+            await self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+        active_event_rows = await self._all("SELECT video_file FROM attendance_events WHERE video_file IS NOT NULL")
+        active_shift_rows = await self._all(
+            "SELECT arrived_video, left_video FROM worker_shifts WHERE arrived_video IS NOT NULL OR left_video IS NOT NULL"
+        )
+        still_needed = set()
+        for row in active_event_rows:
+            if row.get("video_file"):
+                still_needed.add(os.path.basename(row["video_file"]))
+        for row in active_shift_rows:
+            if row.get("arrived_video"):
+                still_needed.add(os.path.basename(row["arrived_video"]))
+            if row.get("left_video"):
+                still_needed.add(os.path.basename(row["left_video"]))
+
+        videos_removed = 0
+        for fname in expired_files:
+            base = os.path.basename(fname)
+            if base in still_needed:
+                continue
+            fpath = os.path.join(self.upload_dir, base)
+            if os.path.isfile(fpath):
+                try:
+                    os.remove(fpath)
+                    videos_removed += 1
+                except OSError:
+                    pass
+
+        # Har ehtimolga qarshi diskda qolib ketgan egasiz eski videolarni ham tozalash
+        if os.path.isdir(self.upload_dir):
+            now_ts = time.time()
+            for entry in os.scandir(self.upload_dir):
+                if not entry.is_file():
+                    continue
+                if entry.name in still_needed:
+                    continue
+                try:
+                    if now_ts - entry.stat().st_mtime >= 3600:
+                        os.remove(entry.path)
+                        videos_removed += 1
+                except OSError:
+                    pass
+
+        return {"events_deleted": ev_cur.rowcount, "videos_removed": videos_removed}
+
+    # ---------- tozalash va hisobotlar ----------
+    async def cleanup_old_data(self, tz) -> dict:
+        now_local = datetime.now(tz)
+        today_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start_utc = today_start_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+        def to_local_date(utc_str: str) -> str:
+            dt = datetime.strptime(utc_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            return dt.astimezone(tz).strftime("%Y-%m-%d")
+
+        old_shifts = await self._all(
+            "SELECT * FROM worker_shifts WHERE arrived_at < ?",
+            (today_start_utc,),
+        )
+
+        worker_delta = {}
+
+        def add_worker_stat(worker_id: int, date_str: str, came: int = 0, worked_seconds: int = 0, cars_done: int = 0, rub: int = 0, uzs: int = 0):
+            entry = worker_delta.setdefault((worker_id, date_str), [0, 0, 0, 0, 0])
+            entry[0] = max(entry[0], came)
+            entry[1] += worked_seconds
+            entry[2] += cars_done
+            entry[3] += rub
+            entry[4] += uzs
+
+        for shift in old_shifts:
+            secs = 0
+            if shift["left_at"]:
+                a_dt = datetime.strptime(shift["arrived_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                l_dt = datetime.strptime(shift["left_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                secs = max(0, int((l_dt - a_dt).total_seconds()))
+            add_worker_stat(shift["worker_id"], to_local_date(shift["arrived_at"]), came=1, worked_seconds=secs)
+
+        shifts_cur = await self._conn.execute("DELETE FROM worker_shifts WHERE arrived_at < ?", (today_start_utc,))
+
+        old_orders = await self._all(
+            "SELECT * FROM orders "
+            "WHERE status IN ('done', 'cancelled') "
+            "AND created_at < ? "
+            "AND (finished_at IS NULL OR finished_at < ?)",
+            (today_start_utc, today_start_utc),
+        )
+
+        stats_delta = {}
+
+        def add_stat(date_str: str, arrived: int = 0, done: int = 0, rub: int = 0, uzs: int = 0):
+            entry = stats_delta.setdefault(date_str, [0, 0, 0, 0])
+            entry[0] += arrived
+            entry[1] += done
+            entry[2] += rub
+            entry[3] += uzs
+
+        old_order_ids = []
+        for order in old_orders:
+            old_order_ids.append(order["id"])
+            if order["status"] != "cancelled" and order["car_plate"]:
+                add_stat(to_local_date(order["created_at"]), arrived=1)
+            if order["status"] == "done" and order["finished_at"]:
+                add_stat(to_local_date(order["finished_at"]), done=1)
+                done_items = await self._all(
+                    "SELECT worker_id, price, currency, finished_at FROM order_items "
+                    "WHERE order_id = ? AND worker_id IS NOT NULL AND status = 'done'",
+                    (order["id"],),
+                )
+                per_worker = {}
+                for it in done_items:
+                    w_entry = per_worker.setdefault(it["worker_id"], [order["finished_at"], 0, 0])
+                    if it["finished_at"] and it["finished_at"] > w_entry[0]:
+                        w_entry[0] = it["finished_at"]
+                    if it["currency"] == "RUB":
+                        w_entry[1] += it["price"]
+                    elif it["currency"] == "UZS":
+                        w_entry[2] += it["price"]
+                for wid, (w_fin, w_rub, w_uzs) in per_worker.items():
+                    add_worker_stat(wid, to_local_date(w_fin), cars_done=1, rub=w_rub, uzs=w_uzs)
+
+            order_payments = await self._all(
+                "SELECT amount, currency, created_at FROM payments WHERE order_id = ?",
+                (order["id"],),
+            )
+            for pay in order_payments:
+                p_date = to_local_date(pay["created_at"])
+                if pay["currency"] == "RUB":
+                    add_stat(p_date, rub=pay["amount"])
+                elif pay["currency"] == "UZS":
+                    add_stat(p_date, uzs=pay["amount"])
+
+        for date_str, (arrived, done, rub, uzs) in stats_delta.items():
+            await self._conn.execute(
+                "INSERT INTO daily_stats (stat_date, arrived, done, rub_total, uzs_total) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(stat_date) DO UPDATE SET "
+                "arrived = daily_stats.arrived + excluded.arrived, "
+                "done = daily_stats.done + excluded.done, "
+                "rub_total = daily_stats.rub_total + excluded.rub_total, "
+                "uzs_total = daily_stats.uzs_total + excluded.uzs_total",
+                (date_str, arrived, done, rub, uzs),
+            )
+
+        month_start_date = today_start_local.strftime("%Y-%m-01")
+        for (wid, date_str), (came, worked_seconds, cars_done, rub, uzs) in worker_delta.items():
+            if date_str < month_start_date:
+                continue
+            await self._conn.execute(
+                "INSERT INTO worker_daily_stats "
+                "(worker_id, stat_date, came, worked_seconds, cars_done, rub_total, uzs_total) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(worker_id, stat_date) DO UPDATE SET "
+                "came = MAX(worker_daily_stats.came, excluded.came), "
+                "worked_seconds = worker_daily_stats.worked_seconds + excluded.worked_seconds, "
+                "cars_done = worker_daily_stats.cars_done + excluded.cars_done, "
+                "rub_total = worker_daily_stats.rub_total + excluded.rub_total, "
+                "uzs_total = worker_daily_stats.uzs_total + excluded.uzs_total",
+                (wid, date_str, came, worked_seconds, cars_done, rub, uzs),
+            )
+
+        wds_cur = await self._conn.execute("DELETE FROM worker_daily_stats WHERE stat_date < ?", (month_start_date,))
+        for order_id in old_order_ids:
+            await self._conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
+
+        await self._conn.commit()
+        if shifts_cur.rowcount > 0 or old_order_ids or wds_cur.rowcount > 0:
+            await self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+        vid_res = await self.cleanup_expired_videos(max_age_days=2)
+
+        return {
+            "shifts_deleted": shifts_cur.rowcount,
+            "orders_archived": len(old_order_ids),
+            "worker_stats_cleared": wds_cur.rowcount,
+            "events_deleted": vid_res["events_deleted"],
+            "videos_removed": vid_res["videos_removed"],
+        }
+
+    async def worker_month_stats(self, worker_id: int, start_utc: str, end_utc: str, tz) -> dict:
+        def to_local_date(utc_str: str) -> str:
+            dt = datetime.strptime(utc_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            return dt.astimezone(tz).strftime("%Y-%m-%d")
+
+        start_date = to_local_date(start_utc)
+        end_date = to_local_date(end_utc)
+        now_dt = datetime.now(timezone.utc)
+        today_start_utc = (
+            datetime.now(tz)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .astimezone(timezone.utc)
+            .strftime("%Y-%m-%d %H:%M:%S")
+        )
+
+        came_dates = set()
+        worked_seconds = 0
+        cars_done = 0
+        income_map = {"RUB": 0, "UZS": 0}
+
+        archived_rows = await self._all(
+            "SELECT * FROM worker_daily_stats WHERE worker_id = ? AND stat_date >= ? AND stat_date < ?",
+            (worker_id, start_date, end_date),
+        )
+        for row in archived_rows:
+            if row["came"]:
+                came_dates.add(row["stat_date"])
+            worked_seconds += row["worked_seconds"]
+            cars_done += row["cars_done"]
+            income_map["RUB"] += row["rub_total"]
+            income_map["UZS"] += row["uzs_total"]
+
+        live_shifts = await self._all(
+            "SELECT * FROM worker_shifts WHERE worker_id = ? AND arrived_at >= ? AND arrived_at < ?",
+            (worker_id, start_utc, end_utc),
+        )
+        for shift in live_shifts:
+            came_dates.add(to_local_date(shift["arrived_at"]))
+            a_dt = datetime.strptime(shift["arrived_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            if shift["left_at"]:
+                l_dt = datetime.strptime(shift["left_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                worked_seconds += max(0, int((l_dt - a_dt).total_seconds()))
+            elif shift["arrived_at"] >= today_start_utc:
+                worked_seconds += max(0, int((now_dt - a_dt).total_seconds()))
+
+        live_items = await self._all(
+            "SELECT order_id, price, currency FROM order_items "
+            "WHERE worker_id = ? AND status = 'done' AND finished_at >= ? AND finished_at < ?",
+            (worker_id, start_utc, end_utc),
+        )
+        live_order_ids = set()
+        for item in live_items:
+            live_order_ids.add(item["order_id"])
+            if item["currency"] in income_map:
+                income_map[item["currency"]] += item["price"]
+        cars_done += len(live_order_ids)
+
+        income_list = [{"currency": c, "total": t} for c, t in sorted(income_map.items()) if t > 0]
+        return {
+            "days_came": len(came_dates),
+            "worked_seconds": worked_seconds,
+            "cars_done": cars_done,
+            "income": income_list,
+        }
+
+    async def report(self, start_utc: str, end_utc: str, tz=None) -> dict:
+        arrived = await self._one(
+            "SELECT COUNT(*) AS c FROM orders "
+            "WHERE car_plate IS NOT NULL AND created_at >= ? AND created_at < ? AND status != 'cancelled'",
+            (start_utc, end_utc),
+        )
+        done = await self._one(
+            "SELECT COUNT(*) AS c FROM orders WHERE status = 'done' AND finished_at >= ? AND finished_at < ?",
+            (start_utc, end_utc),
+        )
+        income = await self._all(
+            "SELECT currency, SUM(amount) AS total FROM payments "
+            "WHERE created_at >= ? AND created_at < ? GROUP BY currency ORDER BY currency",
+            (start_utc, end_utc),
+        )
+        arrived_total = arrived["c"]
+        done_total = done["c"]
+        income_map = {r["currency"]: r["total"] for r in income}
+
+        if start_utc <= "1970-01-02" and end_utc >= "2999-01-01":
+            archived = await self._one(
+                "SELECT COALESCE(SUM(arrived), 0) AS a, COALESCE(SUM(done), 0) AS d, "
+                "COALESCE(SUM(rub_total), 0) AS rub, COALESCE(SUM(uzs_total), 0) AS uzs FROM daily_stats"
+            )
+        else:
+            ref_tz = tz or timezone.utc
+            start_date = datetime.strptime(start_utc, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(ref_tz).strftime("%Y-%m-%d")
+            end_date = datetime.strptime(end_utc, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(ref_tz).strftime("%Y-%m-%d")
+            archived = await self._one(
+                "SELECT COALESCE(SUM(arrived), 0) AS a, COALESCE(SUM(done), 0) AS d, "
+                "COALESCE(SUM(rub_total), 0) AS rub, COALESCE(SUM(uzs_total), 0) AS uzs "
+                "FROM daily_stats WHERE stat_date >= ? AND stat_date < ?",
+                (start_date, end_date),
+            )
+
+        if archived:
+            arrived_total += archived["a"]
+            done_total += archived["d"]
+            if archived["rub"]:
+                income_map["RUB"] = income_map.get("RUB", 0) + archived["rub"]
+            if archived["uzs"]:
+                income_map["UZS"] = income_map.get("UZS", 0) + archived["uzs"]
+
+        income_list = [{"currency": c, "total": t} for c, t in sorted(income_map.items()) if t > 0]
+        return {"arrived": arrived_total, "done": done_total, "income": income_list}
