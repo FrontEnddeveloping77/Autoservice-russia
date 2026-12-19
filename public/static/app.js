@@ -130,6 +130,7 @@
         bad_debt_name: "ФИО должника должно содержать от 3 до 100 символов.",
         photo_required: "Выберите фото должника.",
         photo_too_large: "Фото слишком большое.",
+        telegram_not_configured: "Telegram bot is not configured.",
         telegram_send_failed: "Не удалось отправить фото в Telegram.",
         bad_price: "Введите корректную положительную цену.",
         duplicate_service: "Такая услуга в этой валюте уже существует.",
@@ -276,6 +277,7 @@
         bad_debt_name: "Qarzdorning F.I.Sh. 3–100 belgi bo'lishi kerak.",
         photo_required: "Qarzdorning rasmini tanlang.",
         photo_too_large: "Rasm hajmi juda katta.",
+        telegram_not_configured: "Telegram bot sozlanmagan.",
         telegram_send_failed: "Rasmni Telegramga yuborib bo'lmadi.",
         bad_price: "To'g'ri musbat narx kiriting.",
         duplicate_service: "Bu xizmat shu valyutada allaqachon mavjud.",
@@ -945,7 +947,7 @@
           </div>
           <div class="field">
             <label>${esc(t("debtor_photo"))}</label>
-            <input class="input" type="file" id="intake-debtor-photo" accept="image/*" capture="environment" />
+            <input class="input" type="file" id="intake-debtor-photo" accept="image/*" capture="environment" required />
           </div>
         ` : ""}
         <button type="button" class="btn btn-primary btn-block" id="btn-submit-intake">✅ ${esc(t("accept_car_btn"))}</button>
@@ -975,7 +977,7 @@
     if (debtorNameEl) debtorNameEl.oninput = () => {
       state.intakeDebtorName = debtorNameEl.value;
     };
-    const debtorPhoneEl = document.getElementByById("intake-debtor-phone");
+    const debtorPhoneEl = document.getElementById("intake-debtor-phone");
     if (debtorPhoneEl) debtorPhoneEl.oninput = () => {
       state.intakeDebtorPhone = debtorPhoneEl.value;
     };
@@ -1068,36 +1070,32 @@
               toast(t("debtor_phone"), "err");
               return;
             }
+            const photoEl = document.getElementById("intake-debtor-photo");
+            if (!photoEl || !photoEl.files || !photoEl.files[0]) {
+              toast(errText("photo_required"), "err");
+              return;
+            }
           }
-          const created = await api("/api/admin/orders", {
-            method: "POST",
-            body: JSON.stringify({
-              car_plate: carPlate,
-              service_ids: serviceIds,
-              custom_services: customServices,
-              payment_type: state.intakePaymentType,
+          const orderPayload = {
+            car_plate: carPlate,
+            service_ids: serviceIds,
+            custom_services: customServices,
+          };
+          if (state.intakePaymentType === "debt") {
+            const form = new FormData();
+            form.append("payload", JSON.stringify({
+              ...orderPayload,
               taxi_park_id: state.intakeTaxiParkId,
               debtor_full_name: state.intakeDebtorName,
               debtor_phone: state.intakeDebtorPhone,
-            }),
-          });
-          if (state.intakePaymentType === "debt" && created.debtor_id) {
-            const photoEl = document.getElementById("intake-debtor-photo");
-            if (photoEl && photoEl.files && photoEl.files[0]) {
-              const form = new FormData();
-              form.append("debtor_id", String(created.debtor_id));
-              form.append("order_id", String(created.order.id));
-              form.append("car_plate", carPlate);
-              form.append(
-                "services",
-                customServices.map((item) => item.name).join(", ")
-              );
-              form.append("photo", photoEl.files[0]);
-              await api("/api/admin/debtors/photo", {
-                method: "POST",
-                body: form,
-              }).catch((err) => toast(errText(err.message), "err"));
-            }
+            }));
+            form.append("photo", document.getElementById("intake-debtor-photo").files[0]);
+            await api("/api/admin/orders/debt", { method: "POST", body: form });
+          } else {
+            await api("/api/admin/orders", {
+              method: "POST",
+              body: JSON.stringify(orderPayload),
+            });
           }
           state.intakePlate = "";
           state.intakeSelectedIds.clear();

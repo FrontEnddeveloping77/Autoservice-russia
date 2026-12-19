@@ -1,13 +1,12 @@
 import asyncio
 import hmac
+import json
 import logging
 import os
 import secrets
 import sys
-import json
 import urllib.request
 import urllib.error
-from urllib.parse import urlencode
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -94,15 +93,6 @@ def create_app(config: Config | None = None) -> FastAPI:
             seeded = await db.seed_default_services()
             if seeded:
                 logging.info("Standart xizmatlar qo'shildi: %s", seeded)
-            if cfg.telegram_bot_token and cfg.telegram_webhook_url:
-                try:
-                    await asyncio.to_thread(
-                        _telegram_api,
-                        "setWebhook",
-                        {"url": cfg.telegram_webhook_url},
-                    )
-                except Exception:
-                    logging.exception("Telegram webhook sozlanmadi")
             try:
                 await db.maybe_run_periodic_cleanup(cfg.tz)
             except Exception:
@@ -184,38 +174,15 @@ def create_app(config: Config | None = None) -> FastAPI:
             path="/",
         )
 
-    telegram_bot_states: dict[str, str] = {}
-    telegram_authorized_chats = set(cfg.telegram_chat_ids)
-
-    def _telegram_api(method: str, payload: dict) -> dict:
-        if not cfg.telegram_bot_token:
-            return {"ok": False, "description": "Telegram token not configured"}
-        url = f"https://api.telegram.org/bot{cfg.telegram_bot_token}/{method}"
-        data = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as res:
-                return json.loads(res.read().decode("utf-8"))
-        except urllib.error.URLError as exc:
-            logging.warning("Telegram API yuborishda xato: %s", exc)
-            return {"ok": False, "description": str(exc)}
-
-    def _telegram_send_text(chat_id: str, text: str) -> dict:
-        return _telegram_api("sendMessage", {"chat_id": chat_id, "text": text})
-
     async def _telegram_send_photo(
         chat_id: str,
         photo_bytes: bytes,
         filename: str,
         caption: str,
+        mime_type: str,
     ) -> dict:
-        if not cfg.telegram_bot_token:
-            return {"ok": False, "description": "Telegram token not configured"}
+        if not cfg.telegram_bot_token or not cfg.telegram_chat_ids:
+            return {"ok": False, "description": "Telegram bot token or recipient chat IDs not configured"}
 
         def send() -> dict:
             boundary = secrets.token_hex(16)
@@ -230,7 +197,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             fields += (
                 f"--{boundary}\r\n"
                 f'Content-Disposition: form-data; name="photo"; filename="{filename}"\r\n'
-                "Content-Type: image/jpeg\r\n\r\n"
+                f"Content-Type: {mime_type}\r\n\r\n"
             ).encode("utf-8")
             fields += photo_bytes
             fields += f"\r\n--{boundary}--\r\n".encode("utf-8")
@@ -245,10 +212,27 @@ def create_app(config: Config | None = None) -> FastAPI:
                 with urllib.request.urlopen(req, timeout=30) as res:
                     return json.loads(res.read().decode("utf-8"))
             except urllib.error.URLError as exc:
-                logging.warning("Telegram rasm yuborishda xato: %s", exc)
+                logging.warning("Telegram rasm yuborish so'rovi bajarilmadi: %s", type(exc).__name__)
                 return {"ok": False, "description": str(exc)}
 
         return await asyncio.to_thread(send)
+
+    def _send_telegram_text(chat_id: str, text: str) -> dict:
+        if not cfg.telegram_bot_token:
+            return {"ok": False}
+        data = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{cfg.telegram_bot_token}/sendMessage",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as res:
+                return json.loads(res.read().decode("utf-8"))
+        except (urllib.error.URLError, json.JSONDecodeError) as exc:
+            logging.warning("Telegram xabar yuborish so'rovi bajarilmadi: %s", type(exc).__name__)
+            return {"ok": False}
 
     # ============ Health & Cron ============
     @app.get("/api/health")
@@ -258,81 +242,6 @@ def create_app(config: Config | None = None) -> FastAPI:
             "mode": "postgres" if cfg.database_url else ("needs_postgres_on_vercel" if cfg.is_vercel else "sqlite"),
             "vercel": cfg.is_vercel,
         }
-
-    @app.post("/api/telegram/webhook")
-    async def api_telegram_webhook(request: Request):
-        try:
-            update = await request.json()
-        except Exception:
-            return {"ok": True}
-        message = update.get("message") or update.get("edited_message") or {}
-        chat = message.get("chat") or {}
-        chat_id = str(chat.get("id") or "")
-        text = (message.get("text") or "").strip()
-        if not chat_id or not text:
-            return {"ok": True}
-
-        if text == "/start":
-            telegram_bot_states[chat_id] = "login"
-            _telegram_send_text(chat_id, "Войдите в систему.\nВведите логин:")
-            return {"ok": True}
-
-        state = telegram_bot_states.get(chat_id)
-        if state == "login":
-            if text == cfg.telegram_admin_login:
-                telegram_bot_states[chat_id] = "password"
-                _telegram_send_text(chat_id, "Введите пароль:")
-            else:
-                _telegram_send_text(chat_id, "Неверный логин. Введите логин:")
-            return {"ok": True}
-        if state == "password":
-            if text == cfg.telegram_admin_password:
-                telegram_bot_states.pop(chat_id, None)
-                telegram_authorized_chats.add(chat_id)
-                _telegram_send_text(
-                    chat_id,
-                    "✅ Администратор авторизован.\n"
-                    "Команды:\n"
-                    "/qarz — все открытые долги\n"
-                    "/parks — список таксопарков",
-                )
-            else:
-                telegram_bot_states[chat_id] = "login"
-                _telegram_send_text(chat_id, "Неверный пароль. Введите логин:")
-            return {"ok": True}
-
-        if chat_id not in telegram_authorized_chats:
-            _telegram_send_text(chat_id, "Доступ запрещён. Нажмите /start и авторизуйтесь.")
-            return {"ok": True}
-
-        if text in ("/qarz", "/долги", "/debtors"):
-            report = await db.debtor_report()
-            summary = report["summary"]
-            def fmt_telegram_amount(value):
-                return f"{int(value or 0):,}".replace(",", " ")
-            lines = [
-                "📊 Общие долги",
-                f"Количество должников: {summary['debtor_count']}",
-                f"Сумма долга: {fmt_amount(summary['debt_total'])} сум",
-            ]
-            for debtor in report["debtors"]:
-                lines.append(
-                    f"• {debtor['full_name']} — {debtor['taxi_park_name']} — "
-                    f"{fmt_amount(debtor['debt_total'])} сум"
-                )
-            _telegram_send_text(chat_id, "\n".join(lines))
-        elif text in ("/parks", "/таксопарки"):
-            parks = await db.list_taxi_parks()
-            if parks:
-                _telegram_send_text(
-                    chat_id,
-                    "🚕 Таксопарки:\n" + "\n".join(f"• {park['name']}" for park in parks),
-                )
-            else:
-                _telegram_send_text(chat_id, "Таксопарков пока нет.")
-        else:
-            _telegram_send_text(chat_id, "Доступные команды: /qarz, /parks")
-        return {"ok": True}
 
     @app.get("/api/cron/cleanup")
     @app.post("/api/cron/cleanup")
@@ -646,53 +555,114 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def api_admin_debtors(park_id: int | None = None, sess=Depends(require_admin)):
         return {"ok": True, "report": await db.debtor_report(park_id)}
 
-    @app.post("/api/admin/debtors/photo")
-    async def api_admin_debtor_photo(
-        debtor_id: int = Form(...),
-        order_id: int = Form(...),
-        car_plate: str = Form(...),
-        services: str = Form(...),
+    @app.post("/api/admin/orders/debt")
+    async def api_admin_create_debt_order(
+        payload: str = Form(...),
         photo: UploadFile = File(...),
         sess=Depends(require_admin),
     ):
-        debtor = await db.get_debtor(debtor_id)
-        if not debtor:
-            return json_err("not_found", status=404)
+        try:
+            body = json.loads(payload)
+        except json.JSONDecodeError:
+            return json_err("invalid_json")
+        if not isinstance(body, dict):
+            return json_err("invalid_json")
+
+        plate = " ".join((body.get("car_plate") or "").split()).upper()
+        if not 3 <= len(normalize_plate_key(plate)) <= 30 or len(plate) > 50:
+            return json_err("bad_plate")
+        try:
+            service_ids = [int(value) for value in (body.get("service_ids") or [])]
+            custom_items = _validate_custom_items(body.get("custom_services") or [])
+            park_id = int(body.get("taxi_park_id") or 0)
+        except (TypeError, ValueError, AttributeError):
+            return json_err("bad_custom_services")
+        if custom_items is None:
+            return json_err("bad_custom_services")
+        if not service_ids and not custom_items:
+            return json_err("no_services")
+
+        park = await db.get_taxi_park(park_id)
+        if not park:
+            return json_err("taxi_park_required")
+        full_name = " ".join((body.get("debtor_full_name") or "").split())
+        phone = normalize_phone((body.get("debtor_phone") or "").strip())
+        if not 3 <= len(full_name) <= 100:
+            return json_err("bad_debt_name")
+        if phone is None:
+            return json_err("bad_phone")
         if not photo.content_type or not photo.content_type.startswith("image/"):
             return json_err("photo_required")
-        photo_bytes = await photo.read()
+        if not cfg.telegram_bot_token or not cfg.telegram_chat_ids:
+            return json_err("telegram_not_configured", status=503)
+
+        photo_bytes = await photo.read(8 * 1024 * 1024 + 1)
+        if not photo_bytes:
+            return json_err("photo_required")
         if len(photo_bytes) > 8 * 1024 * 1024:
-            return json_err("photo_too_large")
+            return json_err("photo_too_large", status=413)
+
+        service_names = []
+        for service_id in service_ids:
+            service = await db.get_service(service_id)
+            if not service:
+                return json_err("not_found", status=404)
+            service_names.append(service.get("name_ru") or service["name"])
+        for item in custom_items:
+            if item.get("service_id"):
+                service = await db.get_service(item["service_id"])
+                if not service:
+                    return json_err("not_found", status=404)
+                service_names.append(service.get("name_ru") or service["name"])
+            else:
+                service_names.append(item["name"])
+        service_list = ", ".join(service_names)
         caption = (
-            "🚗 Новый таксопарк-долг\n"
-            f"ФИО: {debtor['full_name']}\n"
-            f"Телефон: +{debtor['phone']}\n"
-            f"Таксопарк: {debtor['taxi_park_name']}\n"
-            f"Номер машины: {car_plate}\n"
-            f"Услуги: {services}\n"
-            f"Заказ №{order_id}"
+            "🚗 Новый заказ в долг\n"
+            f"ФИО: {full_name}\n"
+            f"Телефон: +{phone}\n"
+            f"Таксопарк: {park['name']}\n"
+            f"Номер машины: {plate}\n"
+            f"Услуги: {service_list}"
         )
+        extension = ".jpg"
+        if photo.content_type == "image/png":
+            extension = ".png"
+        elif photo.content_type == "image/webp":
+            extension = ".webp"
+
         results = []
         for chat_id in cfg.telegram_chat_ids:
             result = await _telegram_send_photo(
                 chat_id,
                 photo_bytes,
-                "debtor.jpg",
-                caption,
+                f"debtor{extension}",
+                caption[:1024],
+                photo.content_type,
             )
             results.append(result)
-        telegram_file_id = ""
-        for result in results:
-            if result.get("ok"):
-                photo_data = result.get("result", {}).get("photo", [])
-                if photo_data:
-                    telegram_file_id = photo_data[-1].get("file_id", "")
-                break
-        if telegram_file_id:
-            await db.set_debtor_photo_file_id(debtor_id, telegram_file_id)
+            if result.get("ok") and len(caption) > 1024:
+                await asyncio.to_thread(
+                    _send_telegram_text,
+                    chat_id,
+                    f"Полная информация об услугах:\n{service_list}",
+                )
         if not any(result.get("ok") for result in results):
+            logging.error("Telegram не принял фото для заказа в долг")
             return json_err("telegram_send_failed", status=502)
-        return {"ok": True}
+
+        debtor_id = await db.add_debtor(park_id, full_name, phone)
+        order = await db.create_car_order(
+            plate,
+            service_ids,
+            custom_items,
+            payment_type="debt",
+            taxi_park_id=park_id,
+            debtor_id=debtor_id,
+        )
+        if not order:
+            return json_err("create_failed")
+        return {"ok": True, "order": order}
 
     @app.post("/api/admin/orders")
     async def api_admin_create_order(request: Request, sess=Depends(require_admin)):
@@ -701,42 +671,26 @@ def create_app(config: Config | None = None) -> FastAPI:
         if not 3 <= len(normalize_plate_key(plate)) <= 30 or len(plate) > 50:
             return json_err("bad_plate")
 
-        service_ids = [int(x) for x in (body.get("service_ids") or [])]
-        custom_items = _validate_custom_items(body.get("custom_services") or [])
+        try:
+            service_ids = [int(x) for x in (body.get("service_ids") or [])]
+            custom_items = _validate_custom_items(body.get("custom_services") or [])
+        except (TypeError, ValueError, AttributeError):
+            return json_err("bad_custom_services")
         if custom_items is None:
             return json_err("bad_custom_services")
         if not service_ids and not custom_items:
             return json_err("no_services")
 
         payment_type = body.get("payment_type", "cash")
-        taxi_park_id = None
-        debtor_id = None
         if payment_type == "debt":
-            taxi_park_id = int(body.get("taxi_park_id") or 0)
-            if not await db.get_taxi_park(taxi_park_id):
-                return json_err("taxi_park_required")
-            full_name = " ".join((body.get("debtor_full_name") or "").split())
-            raw_phone = (body.get("debtor_phone") or "").strip()
-            phone = normalize_phone(raw_phone)
-            if not 3 <= len(full_name) <= 100:
-                return json_err("bad_debt_name")
-            if phone is None:
-                return json_err("bad_phone")
-            debtor_id = await db.add_debtor(taxi_park_id, full_name, phone)
-        elif payment_type not in ("cash", "debt"):
+            return json_err("photo_required")
+        if payment_type != "cash":
             return json_err("invalid_payment_type")
 
-        order = await db.create_car_order(
-            plate,
-            service_ids,
-            custom_items,
-            payment_type=payment_type,
-            taxi_park_id=taxi_park_id,
-            debtor_id=debtor_id,
-        )
+        order = await db.create_car_order(plate, service_ids, custom_items)
         if not order:
             return json_err("create_failed")
-        return {"ok": True, "order": order, "debtor_id": debtor_id}
+        return {"ok": True, "order": order}
 
     @app.post("/api/admin/orders/{order_id}/assign")
     async def api_admin_assign_order(order_id: int, request: Request, sess=Depends(require_admin)):
