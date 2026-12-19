@@ -567,6 +567,40 @@ html, body {
   margin: 0;
 }
 
+.debtor-payment-panel {
+  display: grid;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.debtor-payment-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.debtor-payment-choices .btn {
+  flex: 1 1 150px;
+}
+
+.debtor-payment-entry {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.debtor-payment-label {
+  margin: 0 !important;
+}
+
+.debtor-payment-confirmation {
+  color: var(--text);
+  font-weight: 700;
+}
+
 .debtor-debt-date {
   color: var(--text-muted);
   font-size: 13px;

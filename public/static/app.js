@@ -44,6 +44,13 @@
       debt_amount: "Сумма долга",
       debt_paid: "Оплачено",
       debt_remaining: "Остаток",
+      mark_debt_paid: "Погасить долг",
+      pay_all_debt: "Оплатить весь долг",
+      pay_part_debt: "Оплатить часть",
+      payment_amount: "Сумма оплаты",
+      payment_confirmation: "Подтвердите оплату остатка: {amount} ₽",
+      confirm_payment: "Подтвердить оплату",
+      debt_payment_success: "Оплата {amount} ₽ записана.",
       debt_open: "Открыт",
       debt_partial: "Оплачен частично",
       debt_paid_status: "Оплачен",
@@ -147,6 +154,9 @@
         bad_debt_name: "ФИО должника должно содержать от 3 до 100 символов.",
         photo_required: "Выберите фото должника.",
         photo_too_large: "Фото слишком большое.",
+        invalid_payment_amount: "Введите корректную сумму оплаты.",
+        amount_exceeds_balance: "Сумма больше остатка долга.",
+        no_open_debt: "У этого должника нет непогашенного долга.",
         bad_price: "Введите корректную положительную цену.",
         duplicate_service: "Такая услуга в этой валюте уже существует.",
         cannot_delete_last_item: "Нельзя удалить последнюю работу. Удалите саму машину.",
@@ -206,6 +216,13 @@
       debt_amount: "Qarz summasi",
       debt_paid: "To'langan",
       debt_remaining: "Qoldiq",
+      mark_debt_paid: "Qarz to'landi",
+      pay_all_debt: "Hammasini to'ladi",
+      pay_part_debt: "Bir qismini to'ladi",
+      payment_amount: "To'langan summa",
+      payment_confirmation: "Qoldiq to'lovini tasdiqlang: {amount} ₽",
+      confirm_payment: "To'lovni tasdiqlash",
+      debt_payment_success: "{amount} ₽ to'lov qayd qilindi.",
       debt_open: "Ochiq",
       debt_partial: "Qisman to'langan",
       debt_paid_status: "To'langan",
@@ -309,6 +326,9 @@
         bad_debt_name: "Qarzdorning F.I.Sh. 3–100 belgi bo'lishi kerak.",
         photo_required: "Qarzdorning rasmini tanlang.",
         photo_too_large: "Rasm hajmi juda katta.",
+        invalid_payment_amount: "To'lov summasini to'g'ri kiriting.",
+        amount_exceeds_balance: "Kiritilgan summa qarz qoldig'idan ko'p.",
+        no_open_debt: "Bu qarzdorda to'lanmagan qarz yo'q.",
         bad_price: "To'g'ri musbat narx kiriting.",
         duplicate_service: "Bu xizmat shu valyutada allaqachon mavjud.",
         cannot_delete_last_item: "Oxirgi ishni o'chirib bo'lmaydi. Butun mashinani o'chiring.",
@@ -1847,6 +1867,9 @@
           partial: t("debt_partial"),
           paid: t("debt_paid_status"),
         }[status] || status);
+        const balance = debtor.debts.reduce(
+          (sum, debt) => sum + Number(debt.amount) - Number(debt.paid_amount), 0,
+        );
         body.innerHTML = `
           <div class="debtor-details">
             ${debtor.has_photo
@@ -1858,9 +1881,11 @@
               <div><strong>${esc(debtor.full_name)}</strong></div>
               <div>📞 +${esc(debtor.phone)}</div>
               <div>🚕 ${esc(debtor.taxi_park_name)}</div>
-              <div>${esc(t("debt_remaining"))}: <strong>${fmtAmt(debtor.debts.reduce(
-                (sum, debt) => sum + Number(debt.amount) - Number(debt.paid_amount), 0,
-              ))} ₽</strong></div>
+              <div>${esc(t("debt_remaining"))}: <strong>${fmtAmt(balance)} ₽</strong></div>
+              <button type="button" class="btn btn-primary btn-block" id="debtor-payment-start" ${balance <= 0 ? "disabled" : ""}>
+                ${esc(t("mark_debt_paid"))}
+              </button>
+              <div class="debtor-payment-panel hidden" id="debtor-payment-panel"></div>
             </div>
             <h4>${esc(t("debtor_order"))} (${debtor.debts.length})</h4>
             ${debtor.debts.map((debt) => `
@@ -1890,6 +1915,86 @@
             photoButton.outerHTML = `<div class="debtor-photo-empty">${esc(t("photo_loading_failed"))}</div>`;
           };
           photoButton.onclick = () => openFullscreenPhoto(photoUrl, debtor.full_name);
+        }
+        const paymentStart = body.querySelector("#debtor-payment-start");
+        const paymentPanel = body.querySelector("#debtor-payment-panel");
+        if (paymentStart && paymentPanel && balance > 0) {
+          paymentStart.onclick = () => {
+            paymentPanel.innerHTML = `
+              <div class="debtor-payment-choices">
+                <button type="button" class="btn btn-secondary btn-sm" data-payment-mode="all">${esc(t("pay_all_debt"))}</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-payment-mode="partial">${esc(t("pay_part_debt"))}</button>
+              </div>
+              <div class="debtor-payment-entry hidden" id="debtor-payment-entry"></div>
+              <button type="button" class="btn btn-secondary btn-sm" id="debtor-payment-cancel">${esc(t("cancel"))}</button>
+            `;
+            paymentPanel.classList.remove("hidden");
+            paymentStart.classList.add("hidden");
+
+            paymentPanel.querySelectorAll("[data-payment-mode]").forEach((choice) => {
+              choice.onclick = () => {
+                const isFullPayment = choice.dataset.paymentMode === "all";
+                const entry = paymentPanel.querySelector("#debtor-payment-entry");
+                entry.innerHTML = isFullPayment
+                  ? `<div class="debtor-payment-confirmation">${esc(t("payment_confirmation", { amount: fmtAmt(balance) }))}</div>`
+                  : `<label class="debtor-payment-label" for="debtor-payment-amount">${esc(t("payment_amount"))}</label>
+                     <input class="input" type="number" id="debtor-payment-amount" min="1" max="${balance}" step="1" inputmode="numeric" required />`;
+                entry.innerHTML += `
+                  <button type="button" class="btn btn-primary btn-block" id="debtor-payment-confirm">${esc(t("confirm_payment"))}</button>
+                `;
+                entry.classList.remove("hidden");
+                paymentPanel.querySelectorAll("[data-payment-mode]").forEach((button) => {
+                  button.classList.toggle("btn-primary", button === choice);
+                  button.classList.toggle("btn-secondary", button !== choice);
+                });
+                paymentPanel.querySelector("#debtor-payment-confirm").onclick = async (event) => {
+                  const confirmButton = event.currentTarget;
+                  let payload;
+                  if (isFullPayment) {
+                    payload = { all: true };
+                  } else {
+                    const input = paymentPanel.querySelector("#debtor-payment-amount");
+                    const amount = Number(input.value);
+                    if (!Number.isSafeInteger(amount) || amount <= 0) {
+                      toast(errText("invalid_payment_amount"), "err");
+                      return;
+                    }
+                    if (amount > balance) {
+                      toast(errText("amount_exceeds_balance"), "err");
+                      return;
+                    }
+                    payload = { amount };
+                  }
+                  confirmButton.disabled = true;
+                  try {
+                    const result = await api(`/api/admin/debtors/${debtorId}/payments`, {
+                      method: "POST",
+                      body: JSON.stringify(payload),
+                    });
+                    closeFn();
+                    toast(t("debt_payment_success", { amount: fmtAmt(result.paid_amount) }));
+                    try {
+                      const suffix = state.debtParkFilter ? `?park_id=${state.debtParkFilter}` : "";
+                      const report = await api(`/api/admin/debtors${suffix}`);
+                      state.adminData.debt_report = report.report;
+                      render();
+                      openDebtorDetails(debtorId);
+                    } catch (refreshError) {
+                      toast(errText(refreshError.message), "err");
+                    }
+                  } catch (err) {
+                    confirmButton.disabled = false;
+                    toast(errText(err.message), "err");
+                  }
+                };
+              };
+            });
+            paymentPanel.querySelector("#debtor-payment-cancel").onclick = () => {
+              paymentPanel.innerHTML = "";
+              paymentPanel.classList.add("hidden");
+              paymentStart.classList.remove("hidden");
+            };
+          };
         }
       } catch (err) {
         closeFn();

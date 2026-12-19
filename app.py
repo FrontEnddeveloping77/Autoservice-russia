@@ -514,6 +514,27 @@ def create_app(config: Config | None = None) -> FastAPI:
             },
         )
 
+    @app.post("/api/admin/debtors/{debtor_id}/payments")
+    async def api_admin_pay_debtor(debtor_id: int, request: Request, sess=Depends(require_admin)):
+        body = await _json_body(request)
+        if body.get("all") is True:
+            amount = None
+        else:
+            amount = body.get("amount")
+            if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+                return json_err("invalid_payment_amount")
+
+        result = await db.apply_debtor_payment(debtor_id, amount)
+        if result.get("error") == "not_found":
+            return json_err("not_found", status=404)
+        if result.get("error") == "no_open_debt":
+            return json_err("no_open_debt", status=409)
+        if result.get("error") == "amount_exceeds_balance":
+            return json_err("amount_exceeds_balance", status=409)
+        if result.get("error"):
+            return json_err("invalid_payment_amount")
+        return {"ok": True, **result}
+
     @app.post("/api/admin/orders/debt")
     async def api_admin_create_debt_order(
         payload: str = Form(...),

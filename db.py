@@ -661,6 +661,110 @@ class Database:
         )
         return rc > 0
 
+    async def apply_debtor_payment(self, debtor_id: int, amount: int | None):
+        await self.ensure_ready()
+
+        async def apply_payment(fetch_debts, debtor_exists, update_debt):
+            debts = await fetch_debts()
+            if not debts:
+                exists = await debtor_exists()
+                return {"error": "no_open_debt" if exists else "not_found"}
+
+            balance = sum(int(debt["amount"]) - int(debt["paid_amount"]) for debt in debts)
+            payment_amount = balance if amount is None else amount
+            if payment_amount <= 0:
+                return {"error": "invalid_amount"}
+            if payment_amount > balance:
+                return {"error": "amount_exceeds_balance"}
+
+            remaining_payment = payment_amount
+            for debt in debts:
+                outstanding = int(debt["amount"]) - int(debt["paid_amount"])
+                applied = min(outstanding, remaining_payment)
+                if applied:
+                    paid_amount = int(debt["paid_amount"]) + applied
+                    status = "paid" if paid_amount >= int(debt["amount"]) else "partial"
+                    await update_debt(debt["id"], paid_amount, status)
+                    remaining_payment -= applied
+                if remaining_payment == 0:
+                    break
+
+            return {
+                "paid_amount": payment_amount,
+                "remaining_amount": balance - payment_amount,
+            }
+
+        if self._is_pg:
+            async with self._pool.acquire() as conn:
+                async with conn.transaction():
+                    async def fetch_debts():
+                        rows = await conn.fetch(
+                            _pg_sql(
+                                "SELECT debt.id, debt.amount, debt.paid_amount FROM debts debt "
+                                "JOIN debtors debtor ON debtor.id = debt.debtor_id "
+                                "WHERE debt.debtor_id = ? AND debtor.is_active = 1 "
+                                "AND debt.status IN ('open', 'partial') "
+                                "ORDER BY debt.created_at, debt.id FOR UPDATE OF debt"
+                            ),
+                            debtor_id,
+                        )
+                        return [dict(row) for row in rows]
+
+                    async def debtor_exists():
+                        return await conn.fetchval(
+                            _pg_sql("SELECT id FROM debtors WHERE id = ? AND is_active = 1"),
+                            debtor_id,
+                        )
+
+                    async def update_debt(debt_id, paid_amount, status):
+                        await conn.execute(
+                            _pg_sql(
+                                "UPDATE debts SET paid_amount = ?, status = ? WHERE id = ?"
+                            ),
+                            paid_amount,
+                            status,
+                            debt_id,
+                        )
+
+                    return await apply_payment(fetch_debts, debtor_exists, update_debt)
+
+        await self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            async def fetch_debts():
+                cur = await self._conn.execute(
+                    "SELECT debt.id, debt.amount, debt.paid_amount FROM debts debt "
+                    "JOIN debtors debtor ON debtor.id = debt.debtor_id "
+                    "WHERE debt.debtor_id = ? AND debtor.is_active = 1 "
+                    "AND debt.status IN ('open', 'partial') "
+                    "ORDER BY debt.created_at, debt.id",
+                    (debtor_id,),
+                )
+                rows = await cur.fetchall()
+                await cur.close()
+                return [dict(row) for row in rows]
+
+            async def debtor_exists():
+                cur = await self._conn.execute(
+                    "SELECT id FROM debtors WHERE id = ? AND is_active = 1",
+                    (debtor_id,),
+                )
+                row = await cur.fetchone()
+                await cur.close()
+                return row
+
+            async def update_debt(debt_id, paid_amount, status):
+                await self._conn.execute(
+                    "UPDATE debts SET paid_amount = ?, status = ? WHERE id = ?",
+                    (paid_amount, status, debt_id),
+                )
+
+            result = await apply_payment(fetch_debts, debtor_exists, update_debt)
+            await self._conn.commit()
+            return result
+        except Exception:
+            await self._conn.rollback()
+            raise
+
     # ---------- xizmatlar ----------
     async def add_service(self, name_ru: str, price: int, currency: str):
         try:
