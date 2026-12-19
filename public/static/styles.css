@@ -436,6 +436,114 @@ html, body {
   cursor: zoom-in;
 }
 
+.debtor-photo-upload {
+  display: grid;
+  gap: 10px;
+}
+
+.debtor-photo-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.debtor-photo-picker {
+  display: flex !important;
+  min-height: 84px;
+  align-items: center;
+  gap: 12px;
+  margin: 0 !important;
+  padding: 14px;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.debtor-photo-picker:hover,
+.debtor-photo-file:focus-visible + .debtor-photo-picker {
+  border-color: var(--yellow);
+  background: var(--yellow-dim);
+}
+
+.debtor-photo-picker-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  font-size: 23px;
+}
+
+.debtor-photo-picker-copy {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+}
+
+.debtor-photo-picker-copy strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.debtor-photo-picker-copy small {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.debtor-photo-picker-add {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--yellow);
+  color: #111;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.debtor-photo-preview {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.debtor-photo-preview img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+.debtor-photo-preview-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .debtor-detail-photo {
   display: block;
   width: 100%;

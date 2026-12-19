@@ -36,6 +36,8 @@
       debtor_full_name: "ФИО должника",
       debtor_phone: "Телефон должника",
       debtor_photo: "Фото должника",
+      debtor_photo_select: "Сделать или выбрать фото",
+      debtor_photo_hint: "Фото водителя, до 8 МБ",
       debtor_details: "Информация о должнике",
       debtor_order: "Заказ",
       debtor_services: "Услуги",
@@ -196,6 +198,8 @@
       debtor_full_name: "Qarzdorning ism familiyasi",
       debtor_phone: "Qarzdorning telefon raqami",
       debtor_photo: "Qarzdorning rasmi",
+      debtor_photo_select: "Rasmga olish yoki tanlash",
+      debtor_photo_hint: "Haydovchi rasmi, 8 MB gacha",
       debtor_details: "Qarzdor haqida ma'lumot",
       debtor_order: "Buyurtma",
       debtor_services: "Xizmatlar",
@@ -463,6 +467,10 @@
   }
 
   function closeModal() {
+    const photoPreview = $modal.querySelector("#intake-debtor-photo-preview");
+    if (photoPreview && photoPreview.dataset.previewUrl) {
+      URL.revokeObjectURL(photoPreview.dataset.previewUrl);
+    }
     if (window.__recAutoStopTimer) {
       clearTimeout(window.__recAutoStopTimer);
       window.__recAutoStopTimer = null;
@@ -989,7 +997,29 @@
           </div>
           <div class="field">
             <label>${esc(t("debtor_photo"))}</label>
-            <input class="input" type="file" id="intake-debtor-photo" accept="image/*" capture="environment" required />
+            <div class="debtor-photo-upload">
+              <input
+                class="debtor-photo-file"
+                type="file"
+                id="intake-debtor-photo"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                capture="environment"
+                aria-describedby="intake-debtor-photo-help"
+                required
+              />
+              <label class="debtor-photo-picker" for="intake-debtor-photo">
+                <span class="debtor-photo-picker-icon" aria-hidden="true">📷</span>
+                <span class="debtor-photo-picker-copy">
+                  <strong>${esc(t("debtor_photo_select"))}</strong>
+                  <small id="intake-debtor-photo-help">${esc(t("debtor_photo_hint"))}</small>
+                </span>
+                <span class="debtor-photo-picker-add" aria-hidden="true">+</span>
+              </label>
+              <div class="debtor-photo-preview hidden" id="intake-debtor-photo-preview">
+                <img alt="" />
+                <span class="debtor-photo-preview-name"></span>
+              </div>
+            </div>
           </div>
         ` : ""}
         <button type="button" class="btn btn-primary btn-block" id="btn-submit-intake">✅ ${esc(t("accept_car_btn"))}</button>
@@ -1000,6 +1030,26 @@
   function bindAdminIntake(ad) {
     const plateEl = document.getElementById("intake-plate");
     plateEl.oninput = () => { state.intakePlate = plateEl.value; };
+
+    const photoInput = document.getElementById("intake-debtor-photo");
+    if (photoInput) photoInput.onchange = () => {
+      const preview = document.getElementById("intake-debtor-photo-preview");
+      const previewImage = preview.querySelector("img");
+      const previewName = preview.querySelector(".debtor-photo-preview-name");
+      if (preview.dataset.previewUrl) URL.revokeObjectURL(preview.dataset.previewUrl);
+      if (!photoInput.files || !photoInput.files[0]) {
+        preview.dataset.previewUrl = "";
+        preview.classList.add("hidden");
+        previewImage.removeAttribute("src");
+        previewName.textContent = "";
+        return;
+      }
+      const previewUrl = URL.createObjectURL(photoInput.files[0]);
+      preview.dataset.previewUrl = previewUrl;
+      previewImage.src = previewUrl;
+      previewName.textContent = photoInput.files[0].name;
+      preview.classList.remove("hidden");
+    };
 
     const cashBtn = document.getElementById("intake-cash");
     const debtBtn = document.getElementById("intake-debt");
