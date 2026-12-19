@@ -25,6 +25,11 @@ class Config:
     upload_dir: str
     is_vercel: bool
     cron_secret: str
+    telegram_bot_token: str = ""
+    telegram_chat_ids: tuple[str, ...] = ()
+    telegram_admin_login: str = "ekonom"
+    telegram_admin_password: str = "ekonom"
+    telegram_webhook_url: str = ""
 
 
 def load_config() -> Config:
@@ -81,6 +86,17 @@ def load_config() -> Config:
     port = int(os.getenv("PORT", "8080"))
     host = os.getenv("HOST", "0.0.0.0").strip() or "0.0.0.0"
     cron_secret = os.getenv("CRON_SECRET", "").strip()
+    telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    telegram_chat_ids = tuple(
+        chat_id.strip()
+        for chat_id in os.getenv("TELEGRAM_CHAT_IDS", "8803054020,5192250684").split(",")
+        if chat_id.strip()
+    )
+    telegram_admin_login = os.getenv("TELEGRAM_ADMIN_LOGIN", "ekonom").strip() or "ekonom"
+    telegram_admin_password = os.getenv("TELEGRAM_ADMIN_PASSWORD", "ekonom").strip() or "ekonom"
+    telegram_webhook_url = os.getenv("TELEGRAM_WEBHOOK_URL", "").strip()
+    if not telegram_webhook_url and os.getenv("VERCEL_URL"):
+        telegram_webhook_url = f"https://{os.getenv('VERCEL_URL')}/api/telegram/webhook"
 
     return Config(
         admin_login=admin_login,
@@ -94,4 +110,9 @@ def load_config() -> Config:
         upload_dir=upload_dir,
         is_vercel=is_vercel,
         cron_secret=cron_secret,
+        telegram_bot_token=telegram_bot_token,
+        telegram_chat_ids=telegram_chat_ids,
+        telegram_admin_login=telegram_admin_login,
+        telegram_admin_password=telegram_admin_password,
+        telegram_webhook_url=telegram_webhook_url,
     )

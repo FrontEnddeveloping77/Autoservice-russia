@@ -26,6 +26,18 @@
       nav_attendance: "Приход / Уход",
       nav_workers: "Сотрудники",
       nav_services: "Услуги",
+      nav_taxi_parks: "Таксопарки",
+      nav_debtors: "Должники",
+      add_taxi_park: "➕ Добавить таксопарк",
+      taxi_park_name: "Название таксопарка",
+      debt_payment: "Оплата позже / в долг",
+      cash_payment: "Оплата наличными",
+      choose_taxi_park: "Выберите таксопарк",
+      debtor_full_name: "ФИО должника",
+      debtor_phone: "Телефон должника",
+      debtor_photo: "Фото должника",
+      debtor_count: "Общее количество должников",
+      debt_total: "Общая сумма долга",
       car_plate: "Номер машины",
       car_plate_ph: "Например: 01 A 101 или А123ВС77",
       select_services: "Выберите готовые услуги и/или напишите названия вручную:",
@@ -112,6 +124,13 @@
         bad_custom_services: "Напишите названия работ (например: сварка, покраска).",
         no_services: "Выберите или добавьте хотя бы одну работу.",
         bad_service_name: "Название услуги от 2 до 80 символов.",
+        bad_taxi_park_name: "Название таксопарка от 2 до 80 символов.",
+        duplicate_taxi_park: "Такой таксопарк уже существует.",
+        taxi_park_required: "Выберите таксопарк.",
+        bad_debt_name: "ФИО должника должно содержать от 3 до 100 символов.",
+        photo_required: "Выберите фото должника.",
+        photo_too_large: "Фото слишком большое.",
+        telegram_send_failed: "Не удалось отправить фото в Telegram.",
         bad_price: "Введите корректную положительную цену.",
         duplicate_service: "Такая услуга в этой валюте уже существует.",
         cannot_delete_last_item: "Нельзя удалить последнюю работу. Удалите саму машину.",
@@ -153,6 +172,18 @@
       nav_attendance: "Keldi / Ketdi",
       nav_workers: "Ishchilar",
       nav_services: "Xizmatlar",
+      nav_taxi_parks: "Taksoparklar",
+      nav_debtors: "Qarzdorlar",
+      add_taxi_park: "➕ Taksopark qo'shish",
+      taxi_park_name: "Taksopark nomi",
+      debt_payment: "Pulini keyinroq to'layman",
+      cash_payment: "Naqd to'lov",
+      choose_taxi_park: "Taksoparkni tanlang",
+      debtor_full_name: "Qarzdorning ism familiyasi",
+      debtor_phone: "Qarzdorning telefon raqami",
+      debtor_photo: "Qarzdorning rasmi",
+      debtor_count: "Umumiy qarzdorlar soni",
+      debt_total: "Umumiy qarz summasi",
       car_plate: "Mashina raqami",
       car_plate_ph: "Masalan: 01 A 101 yoki А123ВС77",
       select_services: "Tayyor xizmatlarni belgilang va/yoki nomini yozing:",
@@ -239,6 +270,13 @@
         bad_custom_services: "Ish nomini to'g'ri yozing (masalan: svarkalash, kraskalash).",
         no_services: "Kamida bitta ishni tanlang yoki yozing.",
         bad_service_name: "Xizmat nomi 2–80 belgi bo'lishi kerak.",
+        bad_taxi_park_name: "Taksopark nomi 2–80 belgi bo'lishi kerak.",
+        duplicate_taxi_park: "Bu taksopark allaqachon mavjud.",
+        taxi_park_required: "Taksoparkni tanlang.",
+        bad_debt_name: "Qarzdorning F.I.Sh. 3–100 belgi bo'lishi kerak.",
+        photo_required: "Qarzdorning rasmini tanlang.",
+        photo_too_large: "Rasm hajmi juda katta.",
+        telegram_send_failed: "Rasmni Telegramga yuborib bo'lmadi.",
         bad_price: "To'g'ri musbat narx kiriting.",
         duplicate_service: "Bu xizmat shu valyutada allaqachon mavjud.",
         cannot_delete_last_item: "Oxirgi ishni o'chirib bo'lmaydi. Butun mashinani o'chiring.",
@@ -276,6 +314,11 @@
     pollTimer: null,
     setupError: "",
     mobileMenuOpen: false,
+    intakePaymentType: "cash",
+    intakeTaxiParkId: null,
+    intakeDebtorName: "",
+    intakeDebtorPhone: "",
+    debtParkFilter: null,
   };
 
   const $app = document.getElementById("app");
@@ -764,6 +807,7 @@
     const ad = state.adminData || {
       reports: { today: {}, month: {}, all: {} },
       workers: [], services: [], queue: [], repairing: [], attendance: [],
+      taxi_parks: [], debt_report: { summary: {}, debtors: [] },
     };
 
     const reportedCount = ad.repairing.reduce(
@@ -782,6 +826,8 @@
       { id: "attendance", icon: "🎥", label: t("nav_attendance"), badge: ad.attendance.length || "" },
       { id: "workers", icon: "👥", label: t("nav_workers") },
       { id: "services", icon: "🧾", label: t("nav_services") },
+      { id: "taxi_parks", icon: "🚕", label: t("nav_taxi_parks") },
+      { id: "debtors", icon: "💳", label: t("nav_debtors") },
     ];
 
     let body = "";
@@ -793,6 +839,8 @@
     else if (state.adminTab === "attendance") body = renderAdminAttendance(ad);
     else if (state.adminTab === "workers") body = renderAdminWorkers(ad);
     else if (state.adminTab === "services") body = renderAdminServices(ad);
+    else if (state.adminTab === "taxi_parks") body = renderAdminTaxiParks(ad);
+    else if (state.adminTab === "debtors") body = renderAdminDebtors(ad);
 
     $app.innerHTML = `
       ${renderTopbar()}
@@ -825,6 +873,8 @@
     else if (state.adminTab === "reports") bindAdminReports(ad);
     else if (state.adminTab === "workers") bindAdminWorkers(ad);
     else if (state.adminTab === "services") bindAdminServices(ad);
+    else if (state.adminTab === "taxi_parks") bindAdminTaxiParks(ad);
+    else if (state.adminTab === "debtors") bindAdminDebtors(ad);
   }
 
   // ---- 1) Intake ----
@@ -868,6 +918,36 @@
             `).join("")}
           </div>
         ` : ""}
+        <div class="field">
+          <label>💳 Способ оплаты</label>
+          <div class="row-between" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn ${state.intakePaymentType === "cash" ? "btn-primary" : "btn-secondary"}" id="intake-cash">💵 ${esc(t("cash_payment"))}</button>
+            <button type="button" class="btn ${state.intakePaymentType === "debt" ? "btn-primary" : "btn-secondary"}" id="intake-debt">🚕 ${esc(t("debt_payment"))}</button>
+          </div>
+        </div>
+        ${state.intakePaymentType === "debt" ? `
+          <div class="field">
+            <label>${esc(t("choose_taxi_park"))}</label>
+            <select class="input" id="intake-taxi-park">
+              <option value="">${esc(t("choose_taxi_park"))}</option>
+              ${ad.taxi_parks.map((park) => `
+                <option value="${park.id}" ${String(state.intakeTaxiParkId) === String(park.id) ? "selected" : ""}>${esc(park.name)}</option>
+              `).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label>${esc(t("debtor_full_name"))}</label>
+            <input class="input" id="intake-debtor-name" value="${esc(state.intakeDebtorName)}" />
+          </div>
+          <div class="field">
+            <label>${esc(t("debtor_phone"))}</label>
+            <input class="input" type="tel" id="intake-debtor-phone" value="${esc(state.intakeDebtorPhone)}" />
+          </div>
+          <div class="field">
+            <label>${esc(t("debtor_photo"))}</label>
+            <input class="input" type="file" id="intake-debtor-photo" accept="image/*" capture="environment" />
+          </div>
+        ` : ""}
         <button type="button" class="btn btn-primary btn-block" id="btn-submit-intake">✅ ${esc(t("accept_car_btn"))}</button>
       </div>
     `;
@@ -876,6 +956,29 @@
   function bindAdminIntake(ad) {
     const plateEl = document.getElementById("intake-plate");
     plateEl.oninput = () => { state.intakePlate = plateEl.value; };
+
+    const cashBtn = document.getElementById("intake-cash");
+    const debtBtn = document.getElementById("intake-debt");
+    if (cashBtn) cashBtn.onclick = () => {
+      state.intakePaymentType = "cash";
+      render();
+    };
+    if (debtBtn) debtBtn.onclick = () => {
+      state.intakePaymentType = "debt";
+      render();
+    };
+    const taxiParkEl = document.getElementById("intake-taxi-park");
+    if (taxiParkEl) taxiParkEl.onchange = () => {
+      state.intakeTaxiParkId = Number(taxiParkEl.value) || null;
+    };
+    const debtorNameEl = document.getElementById("intake-debtor-name");
+    if (debtorNameEl) debtorNameEl.oninput = () => {
+      state.intakeDebtorName = debtorNameEl.value;
+    };
+    const debtorPhoneEl = document.getElementByById("intake-debtor-phone");
+    if (debtorPhoneEl) debtorPhoneEl.oninput = () => {
+      state.intakeDebtorPhone = debtorPhoneEl.value;
+    };
 
     document.querySelectorAll("[data-sid]").forEach((btn) => {
       btn.onclick = () => {
@@ -952,13 +1055,57 @@
 
       const submitCarOrder = async (carPlate, serviceIds, customServices) => {
         try {
-          await api("/api/admin/orders", {
+          if (state.intakePaymentType === "debt") {
+            if (!state.intakeTaxiParkId) {
+              toast(t("choose_taxi_park"), "err");
+              return;
+            }
+            if (!state.intakeDebtorName.trim()) {
+              toast(t("debtor_full_name"), "err");
+              return;
+            }
+            if (!state.intakeDebtorPhone.trim()) {
+              toast(t("debtor_phone"), "err");
+              return;
+            }
+          }
+          const created = await api("/api/admin/orders", {
             method: "POST",
-            body: JSON.stringify({ car_plate: carPlate, service_ids: serviceIds, custom_services: customServices }),
+            body: JSON.stringify({
+              car_plate: carPlate,
+              service_ids: serviceIds,
+              custom_services: customServices,
+              payment_type: state.intakePaymentType,
+              taxi_park_id: state.intakeTaxiParkId,
+              debtor_full_name: state.intakeDebtorName,
+              debtor_phone: state.intakeDebtorPhone,
+            }),
           });
+          if (state.intakePaymentType === "debt" && created.debtor_id) {
+            const photoEl = document.getElementById("intake-debtor-photo");
+            if (photoEl && photoEl.files && photoEl.files[0]) {
+              const form = new FormData();
+              form.append("debtor_id", String(created.debtor_id));
+              form.append("order_id", String(created.order.id));
+              form.append("car_plate", carPlate);
+              form.append(
+                "services",
+                customServices.map((item) => item.name).join(", ")
+              );
+              form.append("photo", photoEl.files[0]);
+              await api("/api/admin/debtors/photo", {
+                method: "POST",
+                body: form,
+              }).catch((err) => toast(errText(err.message), "err"));
+            }
+          }
           state.intakePlate = "";
           state.intakeSelectedIds.clear();
           state.intakeCustom = [];
+          state.intakePaymentType = "cash";
+          state.intakeTaxiParkId = null;
+          state.intakeDebtorName = "";
+          state.intakeDebtorPhone = "";
           toast(t("msg_car_accepted"), "ok");
           state.adminTab = "assign";
           await refreshRoleData();
@@ -1492,6 +1639,126 @@
           await refreshRoleData();
           render();
         } catch (err) { toast(errText(err.message), "err"); }
+      };
+    });
+  }
+
+  // ---- 8) Таксопарки и должники ----
+  function renderAdminTaxiParks(ad) {
+    return `
+      <div class="section-title">
+        <span>🚕 ${esc(t("nav_taxi_parks"))} (${ad.taxi_parks.length})</span>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-new-taxi-park">${esc(t("add_taxi_park"))}</button>
+      </div>
+      <div class="stack">
+        ${ad.taxi_parks.map((park) => `
+          <div class="card" style="margin:0">
+            <div class="row-between">
+              <strong style="font-size:17px">${esc(park.name)}</strong>
+              <button type="button" class="btn btn-danger btn-sm del-taxi-park-btn" data-pid="${park.id}">🗑️ ${esc(t("delete_btn"))}</button>
+            </div>
+          </div>
+        `).join("") || `<div class="card">${esc(t("choose_taxi_park"))}</div>`}
+      </div>
+    `;
+  }
+
+  function bindAdminTaxiParks(ad) {
+    document.getElementById("btn-new-taxi-park").onclick = () => {
+      openModal(t("add_taxi_park"), `
+        <form id="taxi-park-form">
+          <div class="field">
+            <label>${esc(t("taxi_park_name"))}</label>
+            <input class="input" id="taxi-park-name" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">${esc(t("save"))}</button>
+        </form>
+      `, (bodyEl) => {
+        bodyEl.querySelector("#taxi-park-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const name = bodyEl.querySelector("#taxi-park-name").value.trim();
+          try {
+            await api("/api/admin/taxi-parks", {
+              method: "POST",
+              body: JSON.stringify({ name }),
+            });
+            closeModal();
+            toast(t("msg_saved"), "ok");
+            await refreshRoleData();
+            render();
+          } catch (err) {
+            toast(errText(err.message), "err");
+          }
+        };
+      });
+    };
+    document.querySelectorAll(".del-taxi-park-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm(t("confirm_delete_service"))) return;
+        try {
+          await api(`/api/admin/taxi-parks/${btn.dataset.pid}`, { method: "DELETE" });
+          toast(t("msg_deleted"), "ok");
+          await refreshRoleData();
+          render();
+        } catch (err) {
+          toast(errText(err.message), "err");
+        }
+      };
+    });
+  }
+
+  function renderAdminDebtors(ad) {
+    const report = ad.debt_report || { summary: { debtor_count: 0, debt_total: 0 }, debtors: [] };
+    return `
+      <div class="section-title">
+        <span>💳 ${esc(t("nav_debtors"))}</span>
+      </div>
+      <div class="nav-grid" style="margin-bottom:14px">
+        <button type="button" class="nav-tile ${state.debtParkFilter === null ? "active" : ""}" data-debt-park="">
+          <span class="nav-icon">📊</span>
+          <span class="nav-label">Все таксопарки</span>
+        </button>
+        ${ad.taxi_parks.map((park) => `
+          <button type="button" class="nav-tile ${String(state.debtParkFilter) === String(park.id) ? "active" : ""}" data-debt-park="${park.id}">
+            <span class="nav-icon">🚕</span>
+            <span class="nav-label">${esc(park.name)}</span>
+          </button>
+        `).join("")}
+      </div>
+      <div class="nav-grid" style="margin-bottom:14px">
+        <div class="card" style="margin:0">
+          <div style="color:var(--text-muted);font-weight:700">${esc(t("debtor_count"))}</div>
+          <div style="font-size:24px;font-weight:900">${Number(report.summary.debtor_count || 0)}</div>
+        </div>
+        <div class="card" style="margin:0">
+          <div style="color:var(--text-muted);font-weight:700">${esc(t("debt_total"))}</div>
+          <div style="font-size:24px;font-weight:900">${fmtAmt(report.summary.debt_total || 0)} ₽</div>
+        </div>
+      </div>
+      <div class="stack">
+        ${report.debtors.map((debtor) => `
+          <div class="card" style="margin:0">
+            <div style="font-weight:900;font-size:17px">${esc(debtor.full_name)}</div>
+            <div style="color:var(--text-muted);font-weight:700">📞 +${esc(debtor.phone)} · 🚕 ${esc(debtor.taxi_park_name)}</div>
+            <div style="font-weight:900;color:var(--yellow);margin-top:8px">${fmtAmt(debtor.debt_total)} ₽</div>
+          </div>
+        `).join("") || `<div class="card">Должников нет.</div>`}
+      </div>
+    `;
+  }
+
+  function bindAdminDebtors(ad) {
+    document.querySelectorAll("[data-debt-park]").forEach((btn) => {
+      btn.onclick = async () => {
+        state.debtParkFilter = btn.dataset.debtPark ? Number(btn.dataset.debtPark) : null;
+        try {
+          const suffix = state.debtParkFilter ? `?park_id=${state.debtParkFilter}` : "";
+          const res = await api(`/api/admin/debtors${suffix}`);
+          state.adminData.debt_report = res.report;
+          render();
+        } catch (err) {
+          toast(errText(err.message), "err");
+        }
       };
     });
   }

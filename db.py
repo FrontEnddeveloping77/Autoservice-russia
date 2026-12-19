@@ -177,6 +177,36 @@ CREATE TABLE IF NOT EXISTS app_meta (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS taxi_parks (
+    id         {pk},
+    name       TEXT NOT NULL,
+    name_key   TEXT NOT NULL UNIQUE,
+    is_active  INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS debtors (
+    id            {pk},
+    taxi_park_id  INTEGER NOT NULL REFERENCES taxi_parks(id),
+    full_name     TEXT NOT NULL,
+    phone         TEXT NOT NULL,
+    telegram_photo_file_id TEXT,
+    is_active     INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS debts (
+    id         {pk},
+    order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    debtor_id  INTEGER NOT NULL REFERENCES debtors(id),
+    taxi_park_id INTEGER NOT NULL REFERENCES taxi_parks(id),
+    amount     INTEGER NOT NULL CHECK (amount > 0),
+    paid_amount INTEGER NOT NULL DEFAULT 0,
+    status     TEXT NOT NULL DEFAULT 'open'
+               CHECK (status IN ('open', 'partial', 'paid')),
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_created   ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_orders_finished  ON orders(finished_at);
 CREATE INDEX IF NOT EXISTS idx_payments_created ON payments(created_at);
@@ -238,6 +268,17 @@ class Database:
         await self._conn.execute("PRAGMA foreign_keys = ON")
         await self._conn.execute("PRAGMA journal_mode = WAL")
         await self._conn.executescript(_schema_sql(False))
+        cur = await self._conn.execute("PRAGMA table_info(orders)")
+        order_columns = {row[1] for row in await cur.fetchall()}
+        await cur.close()
+        if "payment_type" not in order_columns:
+            await self._conn.execute(
+                "ALTER TABLE orders ADD COLUMN payment_type TEXT NOT NULL DEFAULT 'cash'"
+            )
+        if "taxi_park_id" not in order_columns:
+            await self._conn.execute("ALTER TABLE orders ADD COLUMN taxi_park_id INTEGER")
+        if "debtor_id" not in order_columns:
+            await self._conn.execute("ALTER TABLE orders ADD COLUMN debtor_id INTEGER")
         await self._conn.commit()
 
     async def _ensure_pg_pool(self):
@@ -264,6 +305,15 @@ class Database:
             async with self._pool.acquire() as conn:
                 for stmt in (s.strip() for s in schema.split(";") if s.strip()):
                     await conn.execute(stmt)
+                await conn.execute(
+                    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_type TEXT NOT NULL DEFAULT 'cash'"
+                )
+                await conn.execute(
+                    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS taxi_park_id INTEGER"
+                )
+                await conn.execute(
+                    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS debtor_id INTEGER"
+                )
             self._pg_schema_ready = True
         return self._pool
 
@@ -457,6 +507,118 @@ class Database:
         )
         return rc > 0
 
+    # ---------- taksoparklar va qarzdorlar ----------
+    async def add_taxi_park(self, name: str) -> int | None:
+        name = " ".join(name.split())
+        try:
+            return await self._insert_id(
+                "INSERT INTO taxi_parks (name, name_key, is_active, created_at) "
+                "VALUES (?, ?, 1, ?)",
+                (name, name.casefold(), utcnow()),
+            )
+        except (sqlite3.IntegrityError, *PG_UNIQUE_EXC):
+            return None
+
+    async def list_taxi_parks(self):
+        return await self._all(
+            "SELECT * FROM taxi_parks WHERE is_active = 1 ORDER BY name"
+        )
+
+    async def deactivate_taxi_park(self, park_id: int) -> bool:
+        rc = await self._exec(
+            "UPDATE taxi_parks SET is_active = 0 WHERE id = ? AND is_active = 1",
+            (park_id,),
+        )
+        return rc > 0
+
+    async def get_taxi_park(self, park_id: int):
+        return await self._one(
+            "SELECT * FROM taxi_parks WHERE id = ? AND is_active = 1",
+            (park_id,),
+        )
+
+    async def add_debtor(
+        self,
+        taxi_park_id: int,
+        full_name: str,
+        phone: str,
+    ) -> int:
+        return await self._insert_id(
+            "INSERT INTO debtors "
+            "(taxi_park_id, full_name, phone, telegram_photo_file_id, is_active, created_at) "
+            "VALUES (?, ?, ?, NULL, 1, ?)",
+            (taxi_park_id, full_name, phone, utcnow()),
+        )
+
+    async def set_debtor_photo_file_id(self, debtor_id: int, file_id: str) -> bool:
+        rc = await self._exec(
+            "UPDATE debtors SET telegram_photo_file_id = ? WHERE id = ?",
+            (file_id, debtor_id),
+        )
+        return rc > 0
+
+    async def get_debtor(self, debtor_id: int):
+        return await self._one(
+            "SELECT d.*, tp.name AS taxi_park_name "
+            "FROM debtors d "
+            "JOIN taxi_parks tp ON tp.id = d.taxi_park_id "
+            "WHERE d.id = ? AND d.is_active = 1",
+            (debtor_id,),
+        )
+
+    async def add_debt(
+        self,
+        order_id: int,
+        debtor_id: int,
+        taxi_park_id: int,
+        amount: int,
+    ) -> int:
+        return await self._insert_id(
+            "INSERT INTO debts "
+            "(order_id, debtor_id, taxi_park_id, amount, paid_amount, status, created_at) "
+            "VALUES (?, ?, ?, ?, 0, 'open', ?)",
+            (order_id, debtor_id, taxi_park_id, amount, utcnow()),
+        )
+
+    async def debtor_report(self, park_id: int | None = None):
+        if park_id:
+            park_filter = " AND d.taxi_park_id = ?"
+            params = (park_id,)
+        else:
+            park_filter = ""
+            params = ()
+
+        summary = await self._one(
+            "SELECT COUNT(DISTINCT d.id) AS debtor_count, "
+            "COALESCE(SUM(debt.amount - debt.paid_amount), 0) AS debt_total "
+            "FROM debtors d "
+            "JOIN debts debt ON debt.debtor_id = d.id "
+            "WHERE d.is_active = 1 AND debt.status IN ('open', 'partial')" + park_filter,
+            params,
+        )
+        rows = await self._all(
+            "SELECT d.id, d.full_name, d.phone, d.telegram_photo_file_id, "
+            "tp.id AS taxi_park_id, tp.name AS taxi_park_name, "
+            "COUNT(debt.id) AS debt_count, "
+            "SUM(debt.amount - debt.paid_amount) AS debt_total "
+            "FROM debtors d "
+            "JOIN taxi_parks tp ON tp.id = d.taxi_park_id "
+            "JOIN debts debt ON debt.debtor_id = d.id "
+            "WHERE d.is_active = 1 AND debt.status IN ('open', 'partial')" + park_filter +
+            " GROUP BY d.id, d.full_name, d.phone, d.telegram_photo_file_id, "
+            "tp.id, tp.name "
+            "ORDER BY debt_total DESC, d.full_name",
+            params,
+        )
+        return {"summary": summary or {"debtor_count": 0, "debt_total": 0}, "debtors": rows}
+
+    async def mark_debt_paid(self, debt_id: int) -> bool:
+        rc = await self._exec(
+            "UPDATE debts SET paid_amount = amount, status = 'paid' WHERE id = ?",
+            (debt_id,),
+        )
+        return rc > 0
+
     # ---------- xizmatlar ----------
     async def add_service(self, name_ru: str, price: int, currency: str):
         try:
@@ -523,7 +685,15 @@ class Database:
         return rc > 0
 
     # ---------- mashinalar, navbat va biriktirish ----------
-    async def create_car_order(self, car_plate: str, service_ids: list, custom_services: list):
+    async def create_car_order(
+        self,
+        car_plate: str,
+        service_ids: list,
+        custom_services: list,
+        payment_type: str = "cash",
+        taxi_park_id: int | None = None,
+        debtor_id: int | None = None,
+    ):
         items_to_insert = []
         for service_id in service_ids:
             service = await self.get_service(service_id)
@@ -541,15 +711,26 @@ class Database:
             return None
 
         order_id = await self._insert_id(
-            "INSERT INTO orders (car_plate, status, created_at) VALUES (?, 'new', ?)",
-            (car_plate, utcnow()),
+            "INSERT INTO orders "
+            "(car_plate, status, payment_type, taxi_park_id, debtor_id, created_at) "
+            "VALUES (?, 'new', ?, ?, ?, ?)",
+            (car_plate, payment_type, taxi_park_id, debtor_id, utcnow()),
             commit=False,
         )
+        debt_amount = sum(int(price) for _, _, price, _ in items_to_insert)
         for service_id, service_name, price, currency in items_to_insert:
             await self._exec(
                 "INSERT INTO order_items (order_id, service_id, worker_id, service_name, price, currency, status) "
                 "VALUES (?, ?, NULL, ?, ?, ?, 'in_progress')",
                 (order_id, service_id, service_name, price, currency),
+                commit=False,
+            )
+        if payment_type == "debt" and taxi_park_id and debtor_id:
+            await self._exec(
+                "INSERT INTO debts "
+                "(order_id, debtor_id, taxi_park_id, amount, paid_amount, status, created_at) "
+                "VALUES (?, ?, ?, ?, 0, 'open', ?)",
+                (order_id, debtor_id, taxi_park_id, debt_amount, utcnow()),
                 commit=False,
             )
         await self._commit()
