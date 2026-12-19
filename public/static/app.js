@@ -1711,7 +1711,7 @@
       <div class="section-title">
         <span>💳 ${esc(t("nav_debtors"))}</span>
       </div>
-      <div class="nav-grid" style="margin-bottom:14px">
+      <div class="debt-park-filter-scroll" role="group" aria-label="Фильтр по таксопаркам" tabindex="0">
         <button type="button" class="nav-tile ${state.debtParkFilter === null ? "active" : ""}" data-debt-park="">
           <span class="nav-icon">📊</span>
           <span class="nav-label">Все таксопарки</span>
