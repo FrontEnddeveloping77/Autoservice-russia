@@ -5,8 +5,6 @@ import logging
 import os
 import secrets
 import sys
-import urllib.request
-import urllib.error
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -173,66 +171,6 @@ def create_app(config: Config | None = None) -> FastAPI:
             max_age=86400 * 14,
             path="/",
         )
-
-    async def _telegram_send_photo(
-        chat_id: str,
-        photo_bytes: bytes,
-        filename: str,
-        caption: str,
-        mime_type: str,
-    ) -> dict:
-        if not cfg.telegram_bot_token or not cfg.telegram_chat_ids:
-            return {"ok": False, "description": "Telegram bot token or recipient chat IDs not configured"}
-
-        def send() -> dict:
-            boundary = secrets.token_hex(16)
-            fields = (
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="chat_id"\r\n\r\n'
-                f"{chat_id}\r\n"
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="caption"\r\n\r\n'
-                f"{caption}\r\n"
-            ).encode("utf-8")
-            fields += (
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="photo"; filename="{filename}"\r\n'
-                f"Content-Type: {mime_type}\r\n\r\n"
-            ).encode("utf-8")
-            fields += photo_bytes
-            fields += f"\r\n--{boundary}--\r\n".encode("utf-8")
-            url = f"https://api.telegram.org/bot{cfg.telegram_bot_token}/sendPhoto"
-            req = urllib.request.Request(
-                url,
-                data=fields,
-                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=30) as res:
-                    return json.loads(res.read().decode("utf-8"))
-            except urllib.error.URLError as exc:
-                logging.warning("Telegram rasm yuborish so'rovi bajarilmadi: %s", type(exc).__name__)
-                return {"ok": False, "description": str(exc)}
-
-        return await asyncio.to_thread(send)
-
-    def _send_telegram_text(chat_id: str, text: str) -> dict:
-        if not cfg.telegram_bot_token:
-            return {"ok": False}
-        data = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
-        req = urllib.request.Request(
-            f"https://api.telegram.org/bot{cfg.telegram_bot_token}/sendMessage",
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as res:
-                return json.loads(res.read().decode("utf-8"))
-        except (urllib.error.URLError, json.JSONDecodeError) as exc:
-            logging.warning("Telegram xabar yuborish so'rovi bajarilmadi: %s", type(exc).__name__)
-            return {"ok": False}
 
     # ============ Health & Cron ============
     @app.get("/api/health")
@@ -555,6 +493,27 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def api_admin_debtors(park_id: int | None = None, sess=Depends(require_admin)):
         return {"ok": True, "report": await db.debtor_report(park_id)}
 
+    @app.get("/api/admin/debtors/{debtor_id}")
+    async def api_admin_debtor_details(debtor_id: int, sess=Depends(require_admin)):
+        debtor = await db.get_debtor_details(debtor_id)
+        if not debtor:
+            return json_err("not_found", status=404)
+        return {"ok": True, "debtor": debtor}
+
+    @app.get("/api/admin/debtors/{debtor_id}/photo")
+    async def api_admin_debtor_photo(debtor_id: int, sess=Depends(require_admin)):
+        photo = await db.get_debtor_photo(debtor_id)
+        if not photo:
+            raise HTTPException(status_code=404, detail="not_found")
+        return Response(
+            content=photo["photo_data"],
+            media_type=photo["photo_content_type"],
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @app.post("/api/admin/orders/debt")
     async def api_admin_create_debt_order(
         payload: str = Form(...),
@@ -591,67 +550,40 @@ def create_app(config: Config | None = None) -> FastAPI:
             return json_err("bad_debt_name")
         if phone is None:
             return json_err("bad_phone")
-        if not photo.content_type or not photo.content_type.startswith("image/"):
+        photo_content_type = (photo.content_type or "").split(";", 1)[0].strip().lower()
+        if photo_content_type not in {"image/jpeg", "image/png", "image/webp", "image/gif"}:
             return json_err("photo_required")
-        if not cfg.telegram_bot_token or not cfg.telegram_chat_ids:
-            return json_err("telegram_not_configured", status=503)
 
         photo_bytes = await photo.read(8 * 1024 * 1024 + 1)
         if not photo_bytes:
             return json_err("photo_required")
         if len(photo_bytes) > 8 * 1024 * 1024:
             return json_err("photo_too_large", status=413)
+        image_signatures = {
+            "image/jpeg": photo_bytes.startswith(b"\xff\xd8\xff"),
+            "image/png": photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
+            "image/webp": photo_bytes.startswith(b"RIFF") and photo_bytes[8:12] == b"WEBP",
+            "image/gif": photo_bytes.startswith((b"GIF87a", b"GIF89a")),
+        }
+        if not image_signatures[photo_content_type]:
+            return json_err("photo_required")
 
-        service_names = []
         for service_id in service_ids:
             service = await db.get_service(service_id)
             if not service:
                 return json_err("not_found", status=404)
-            service_names.append(service.get("name_ru") or service["name"])
         for item in custom_items:
             if item.get("service_id"):
                 service = await db.get_service(item["service_id"])
                 if not service:
                     return json_err("not_found", status=404)
-                service_names.append(service.get("name_ru") or service["name"])
-            else:
-                service_names.append(item["name"])
-        service_list = ", ".join(service_names)
-        caption = (
-            "🚗 Новый заказ в долг\n"
-            f"ФИО: {full_name}\n"
-            f"Телефон: +{phone}\n"
-            f"Таксопарк: {park['name']}\n"
-            f"Номер машины: {plate}\n"
-            f"Услуги: {service_list}"
+        debtor_id = await db.add_debtor(
+            park_id,
+            full_name,
+            phone,
+            photo_bytes,
+            photo_content_type,
         )
-        extension = ".jpg"
-        if photo.content_type == "image/png":
-            extension = ".png"
-        elif photo.content_type == "image/webp":
-            extension = ".webp"
-
-        results = []
-        for chat_id in cfg.telegram_chat_ids:
-            result = await _telegram_send_photo(
-                chat_id,
-                photo_bytes,
-                f"debtor{extension}",
-                caption[:1024],
-                photo.content_type,
-            )
-            results.append(result)
-            if result.get("ok") and len(caption) > 1024:
-                await asyncio.to_thread(
-                    _send_telegram_text,
-                    chat_id,
-                    f"Полная информация об услугах:\n{service_list}",
-                )
-        if not any(result.get("ok") for result in results):
-            logging.error("Telegram не принял фото для заказа в долг")
-            return json_err("telegram_send_failed", status=502)
-
-        debtor_id = await db.add_debtor(park_id, full_name, phone)
         order = await db.create_car_order(
             plate,
             service_ids,

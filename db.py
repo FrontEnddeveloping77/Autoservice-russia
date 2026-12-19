@@ -190,7 +190,8 @@ CREATE TABLE IF NOT EXISTS debtors (
     taxi_park_id  INTEGER NOT NULL REFERENCES taxi_parks(id),
     full_name     TEXT NOT NULL,
     phone         TEXT NOT NULL,
-    telegram_photo_file_id TEXT,
+    photo_data    {blob_type},
+    photo_content_type TEXT,
     is_active     INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL
 );
@@ -279,6 +280,13 @@ class Database:
             await self._conn.execute("ALTER TABLE orders ADD COLUMN taxi_park_id INTEGER")
         if "debtor_id" not in order_columns:
             await self._conn.execute("ALTER TABLE orders ADD COLUMN debtor_id INTEGER")
+        cur = await self._conn.execute("PRAGMA table_info(debtors)")
+        debtor_columns = {row[1] for row in await cur.fetchall()}
+        await cur.close()
+        if "photo_data" not in debtor_columns:
+            await self._conn.execute("ALTER TABLE debtors ADD COLUMN photo_data BLOB")
+        if "photo_content_type" not in debtor_columns:
+            await self._conn.execute("ALTER TABLE debtors ADD COLUMN photo_content_type TEXT")
         await self._conn.commit()
 
     async def _ensure_pg_pool(self):
@@ -313,6 +321,12 @@ class Database:
                 )
                 await conn.execute(
                     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS debtor_id INTEGER"
+                )
+                await conn.execute(
+                    "ALTER TABLE debtors ADD COLUMN IF NOT EXISTS photo_data BYTEA"
+                )
+                await conn.execute(
+                    "ALTER TABLE debtors ADD COLUMN IF NOT EXISTS photo_content_type TEXT"
                 )
             self._pg_schema_ready = True
         return self._pool
@@ -542,29 +556,57 @@ class Database:
         taxi_park_id: int,
         full_name: str,
         phone: str,
+        photo_data: bytes,
+        photo_content_type: str,
     ) -> int:
         return await self._insert_id(
             "INSERT INTO debtors "
-            "(taxi_park_id, full_name, phone, telegram_photo_file_id, is_active, created_at) "
-            "VALUES (?, ?, ?, NULL, 1, ?)",
-            (taxi_park_id, full_name, phone, utcnow()),
+            "(taxi_park_id, full_name, phone, photo_data, photo_content_type, is_active, created_at) "
+            "VALUES (?, ?, ?, ?, ?, 1, ?)",
+            (taxi_park_id, full_name, phone, photo_data, photo_content_type, utcnow()),
         )
-
-    async def set_debtor_photo_file_id(self, debtor_id: int, file_id: str) -> bool:
-        rc = await self._exec(
-            "UPDATE debtors SET telegram_photo_file_id = ? WHERE id = ?",
-            (file_id, debtor_id),
-        )
-        return rc > 0
 
     async def get_debtor(self, debtor_id: int):
         return await self._one(
-            "SELECT d.*, tp.name AS taxi_park_name "
+            "SELECT d.id, d.taxi_park_id, d.full_name, d.phone, d.is_active, d.created_at, "
+            "(d.photo_data IS NOT NULL) AS has_photo, "
+            "tp.name AS taxi_park_name "
             "FROM debtors d "
             "JOIN taxi_parks tp ON tp.id = d.taxi_park_id "
             "WHERE d.id = ? AND d.is_active = 1",
             (debtor_id,),
         )
+
+    async def get_debtor_photo(self, debtor_id: int):
+        return await self._one(
+            "SELECT photo_data, photo_content_type FROM debtors "
+            "WHERE id = ? AND is_active = 1 AND photo_data IS NOT NULL",
+            (debtor_id,),
+        )
+
+    async def get_debtor_details(self, debtor_id: int):
+        debtor = await self.get_debtor(debtor_id)
+        if not debtor:
+            return None
+        debtor["has_photo"] = bool(debtor["has_photo"])
+
+        debts = await self._all(
+            "SELECT debt.id, debt.order_id, debt.amount, debt.paid_amount, debt.status, debt.created_at, "
+            "o.car_plate, o.created_at AS order_created_at "
+            "FROM debts debt "
+            "JOIN orders o ON o.id = debt.order_id "
+            "WHERE debt.debtor_id = ? "
+            "ORDER BY debt.created_at DESC, debt.id DESC",
+            (debtor_id,),
+        )
+        for debt in debts:
+            debt["services"] = await self._all(
+                "SELECT service_name, price, currency, status FROM order_items "
+                "WHERE order_id = ? ORDER BY id",
+                (debt["order_id"],),
+            )
+        debtor["debts"] = debts
+        return debtor
 
     async def add_debt(
         self,
@@ -597,7 +639,7 @@ class Database:
             params,
         )
         rows = await self._all(
-            "SELECT d.id, d.full_name, d.phone, d.telegram_photo_file_id, "
+            "SELECT d.id, d.full_name, d.phone, "
             "tp.id AS taxi_park_id, tp.name AS taxi_park_name, "
             "COUNT(debt.id) AS debt_count, "
             "SUM(debt.amount - debt.paid_amount) AS debt_total "
@@ -605,7 +647,7 @@ class Database:
             "JOIN taxi_parks tp ON tp.id = d.taxi_park_id "
             "JOIN debts debt ON debt.debtor_id = d.id "
             "WHERE d.is_active = 1 AND debt.status IN ('open', 'partial')" + park_filter +
-            " GROUP BY d.id, d.full_name, d.phone, d.telegram_photo_file_id, "
+            " GROUP BY d.id, d.full_name, d.phone, "
             "tp.id, tp.name "
             "ORDER BY debt_total DESC, d.full_name",
             params,

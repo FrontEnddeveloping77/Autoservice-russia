@@ -36,6 +36,21 @@
       debtor_full_name: "ФИО должника",
       debtor_phone: "Телефон должника",
       debtor_photo: "Фото должника",
+      debtor_details: "Информация о должнике",
+      debtor_order: "Заказ",
+      debtor_services: "Услуги",
+      debt_amount: "Сумма долга",
+      debt_paid: "Оплачено",
+      debt_remaining: "Остаток",
+      debt_open: "Открыт",
+      debt_partial: "Оплачен частично",
+      debt_paid_status: "Оплачен",
+      debtor_photo_unavailable: "Фото не загружено",
+      photo_loading_failed: "Не удалось загрузить фото.",
+      photo_view: "Открыть фото на весь экран",
+      loading: "Загрузка...",
+      close: "Закрыть",
+      no_data: "Нет данных.",
       debtor_count: "Общее количество должников",
       debt_total: "Общая сумма долга",
       car_plate: "Номер машины",
@@ -130,8 +145,6 @@
         bad_debt_name: "ФИО должника должно содержать от 3 до 100 символов.",
         photo_required: "Выберите фото должника.",
         photo_too_large: "Фото слишком большое.",
-        telegram_not_configured: "Telegram bot is not configured.",
-        telegram_send_failed: "Не удалось отправить фото в Telegram.",
         bad_price: "Введите корректную положительную цену.",
         duplicate_service: "Такая услуга в этой валюте уже существует.",
         cannot_delete_last_item: "Нельзя удалить последнюю работу. Удалите саму машину.",
@@ -183,6 +196,21 @@
       debtor_full_name: "Qarzdorning ism familiyasi",
       debtor_phone: "Qarzdorning telefon raqami",
       debtor_photo: "Qarzdorning rasmi",
+      debtor_details: "Qarzdor haqida ma'lumot",
+      debtor_order: "Buyurtma",
+      debtor_services: "Xizmatlar",
+      debt_amount: "Qarz summasi",
+      debt_paid: "To'langan",
+      debt_remaining: "Qoldiq",
+      debt_open: "Ochiq",
+      debt_partial: "Qisman to'langan",
+      debt_paid_status: "To'langan",
+      debtor_photo_unavailable: "Rasm yuklanmagan",
+      photo_loading_failed: "Rasmni yuklab bo'lmadi.",
+      photo_view: "Rasmni to'liq ekranda ochish",
+      loading: "Yuklanmoqda...",
+      close: "Yopish",
+      no_data: "Ma'lumot yo'q.",
       debtor_count: "Umumiy qarzdorlar soni",
       debt_total: "Umumiy qarz summasi",
       car_plate: "Mashina raqami",
@@ -277,8 +305,6 @@
         bad_debt_name: "Qarzdorning F.I.Sh. 3–100 belgi bo'lishi kerak.",
         photo_required: "Qarzdorning rasmini tanlang.",
         photo_too_large: "Rasm hajmi juda katta.",
-        telegram_not_configured: "Telegram bot sozlanmagan.",
-        telegram_send_failed: "Rasmni Telegramga yuborib bo'lmadi.",
         bad_price: "To'g'ri musbat narx kiriting.",
         duplicate_service: "Bu xizmat shu valyutada allaqachon mavjud.",
         cannot_delete_last_item: "Oxirgi ishni o'chirib bo'lmaydi. Butun mashinani o'chiring.",
@@ -418,6 +444,22 @@
     document.getElementById("modal-close").onclick = closeFn;
     $modal.onclick = (e) => { if (e.target === $modal) closeFn(); };
     if (onMount) onMount(document.getElementById("modal-body"), closeFn);
+  }
+
+  function openFullscreenPhoto(src, alt) {
+    state.modalOpen = true;
+    $modal.innerHTML = `
+      <div class="photo-lightbox">
+        <button type="button" class="photo-lightbox-close" aria-label="${esc(t("close"))}">×</button>
+        <img src="${esc(src)}" alt="${esc(alt)}" />
+      </div>
+    `;
+    $modal.classList.remove("hidden");
+    const closeFn = () => closeModal();
+    $modal.querySelector(".photo-lightbox-close").onclick = closeFn;
+    $modal.onclick = (event) => {
+      if (event.target === $modal) closeFn();
+    };
   }
 
   function closeModal() {
@@ -1735,14 +1777,75 @@
       </div>
       <div class="stack">
         ${report.debtors.map((debtor) => `
-          <div class="card" style="margin:0">
+          <button type="button" class="card debtor-list-item" data-debtor-id="${debtor.id}">
             <div style="font-weight:900;font-size:17px">${esc(debtor.full_name)}</div>
             <div style="color:var(--text-muted);font-weight:700">📞 +${esc(debtor.phone)} · 🚕 ${esc(debtor.taxi_park_name)}</div>
             <div style="font-weight:900;color:var(--yellow);margin-top:8px">${fmtAmt(debtor.debt_total)} ₽</div>
-          </div>
+          </button>
         `).join("") || `<div class="card">Должников нет.</div>`}
       </div>
     `;
+  }
+
+  function openDebtorDetails(debtorId) {
+    openModal(t("debtor_details"), `<div class="card">${esc(t("loading"))}</div>`, async (body, closeFn) => {
+      try {
+        const { debtor } = await api(`/api/admin/debtors/${debtorId}`);
+        const photoUrl = `/api/admin/debtors/${debtorId}/photo`;
+        const debtStatus = (status) => ({
+          open: t("debt_open"),
+          partial: t("debt_partial"),
+          paid: t("debt_paid_status"),
+        }[status] || status);
+        body.innerHTML = `
+          <div class="debtor-details">
+            ${debtor.has_photo
+              ? `<button type="button" class="debtor-photo-trigger" aria-label="${esc(t("photo_view"))}">
+                  <img class="debtor-detail-photo" src="${photoUrl}" alt="${esc(debtor.full_name)}" />
+                </button>`
+              : `<div class="debtor-photo-empty">${esc(t("debtor_photo_unavailable"))}</div>`}
+            <div class="card debtor-info-card">
+              <div><strong>${esc(debtor.full_name)}</strong></div>
+              <div>📞 +${esc(debtor.phone)}</div>
+              <div>🚕 ${esc(debtor.taxi_park_name)}</div>
+              <div>${esc(t("debt_remaining"))}: <strong>${fmtAmt(debtor.debts.reduce(
+                (sum, debt) => sum + Number(debt.amount) - Number(debt.paid_amount), 0,
+              ))} ₽</strong></div>
+            </div>
+            <h4>${esc(t("debtor_order"))} (${debtor.debts.length})</h4>
+            ${debtor.debts.map((debt) => `
+              <div class="card debtor-debt-card">
+                <div class="row-between">
+                  <strong>#${Number(debt.order_id)} · ${esc(debt.car_plate)}</strong>
+                  <span class="pill">${esc(debtStatus(debt.status))}</span>
+                </div>
+                <div>${esc(t("debt_amount"))}: ${fmtAmt(debt.amount)} ₽</div>
+                <div>${esc(t("debt_paid"))}: ${fmtAmt(debt.paid_amount)} ₽</div>
+                <div>${esc(t("debt_remaining"))}: <strong>${fmtAmt(Number(debt.amount) - Number(debt.paid_amount))} ₽</strong></div>
+                <div class="debtor-debt-date">${esc(debt.order_created_at)}</div>
+                <div class="debtor-services">
+                  <strong>${esc(t("debtor_services"))}:</strong>
+                  ${debt.services.map((service) => `
+                    <div>${esc(service.service_name)} — ${fmtAmt(service.price)} ${esc(curLabel(service.currency))}</div>
+                  `).join("")}
+                </div>
+              </div>
+            `).join("") || `<div class="card">${esc(t("no_data"))}</div>`}
+          </div>
+        `;
+        const photoButton = body.querySelector(".debtor-photo-trigger");
+        if (photoButton) {
+          const image = photoButton.querySelector("img");
+          image.onerror = () => {
+            photoButton.outerHTML = `<div class="debtor-photo-empty">${esc(t("photo_loading_failed"))}</div>`;
+          };
+          photoButton.onclick = () => openFullscreenPhoto(photoUrl, debtor.full_name);
+        }
+      } catch (err) {
+        closeFn();
+        toast(errText(err.message), "err");
+      }
+    });
   }
 
   function bindAdminDebtors(ad) {
@@ -1758,6 +1861,9 @@
           toast(errText(err.message), "err");
         }
       };
+    });
+    document.querySelectorAll("[data-debtor-id]").forEach((card) => {
+      card.onclick = () => openDebtorDetails(Number(card.dataset.debtorId));
     });
   }
 

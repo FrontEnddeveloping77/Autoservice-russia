@@ -25,8 +25,6 @@ class Config:
     upload_dir: str
     is_vercel: bool
     cron_secret: str
-    telegram_bot_token: str = ""
-    telegram_chat_ids: tuple[str, ...] = ()
 
 
 def load_config() -> Config:
@@ -83,12 +81,6 @@ def load_config() -> Config:
     port = int(os.getenv("PORT", "8080"))
     host = os.getenv("HOST", "0.0.0.0").strip() or "0.0.0.0"
     cron_secret = os.getenv("CRON_SECRET", "").strip()
-    telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    telegram_chat_ids = tuple(
-        chat_id.strip()
-        for chat_id in os.getenv("TELEGRAM_CHAT_IDS", "").split(",")
-        if chat_id.strip()
-    )
     return Config(
         admin_login=admin_login,
         admin_password=admin_password,
@@ -101,6 +93,4 @@ def load_config() -> Config:
         upload_dir=upload_dir,
         is_vercel=is_vercel,
         cron_secret=cron_secret,
-        telegram_bot_token=telegram_bot_token,
-        telegram_chat_ids=telegram_chat_ids,
     )
