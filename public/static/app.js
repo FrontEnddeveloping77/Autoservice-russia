@@ -1319,8 +1319,13 @@
     const entries = state.assignServiceFilter
       ? allEntries.filter(({ item }) => queueItemServiceKey(item) === state.assignServiceFilter)
       : allEntries;
-    const repairingCount = ad.queue.filter((order) => order.is_repairing).length;
-    const waitingCount = ad.queue.length - repairingCount;
+    const activeOrderIds = new Set(entries.map(({ order }) => order.id));
+    const repairingOrderIds = new Set(
+      entries.filter(({ item }) => item.worker_id).map(({ order }) => order.id),
+    );
+    const activeMachineCount = activeOrderIds.size;
+    const repairingCount = repairingOrderIds.size;
+    const waitingCount = activeMachineCount - repairingCount;
     return `
       <h2 class="section-title">🚘 ${esc(t("nav_assign"))}</h2>
       <div class="field machine-work-filter">
@@ -1337,7 +1342,7 @@
       <div class="machine-stats-grid">
         <div class="card machine-stat-card">
           <span>${esc(t("active_machines"))}</span>
-          <strong class="stat-value">${ad.queue.length}</strong>
+          <strong class="stat-value">${activeMachineCount}</strong>
         </div>
         <div class="card machine-stat-card machine-stat-repairing">
           <span>${esc(t("repairing_machines"))}</span>
