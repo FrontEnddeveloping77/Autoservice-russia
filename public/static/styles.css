@@ -819,6 +819,62 @@ html, body {
   border-color: var(--yellow);
 }
 
+.machine-work-filter {
+  margin-bottom: 12px;
+}
+
+.machine-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.machine-stat-card {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.machine-stat-card .stat-value {
+  font-size: 25px;
+  line-height: 1.1;
+}
+
+.machine-stat-repairing .stat-value {
+  color: var(--yellow);
+}
+
+.machine-stat-waiting .stat-value {
+  color: var(--text-muted);
+}
+
+.machine-work-count {
+  margin: 0 0 10px;
+  font-size: 15px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 420px) {
+  .machine-stats-grid {
+    gap: 6px;
+  }
+
+  .machine-stat-card {
+    padding: 12px 8px;
+    font-size: 11px;
+  }
+
+  .machine-stat-card .stat-value {
+    font-size: 22px;
+  }
+}
+
 .queue-num {
   width: 34px;
   height: 34px;

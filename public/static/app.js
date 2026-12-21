@@ -19,7 +19,13 @@
       menu_btn: "☰ Меню",
       admin_role: "Администратор",
       nav_add_car: "Принять машину",
-      nav_assign: "Назначить мастера",
+      nav_assign: "Машины в мастерской",
+      active_machines: "Активные машины",
+      repairing_machines: "Ремонтируются",
+      waiting_machines: "Не ремонтируются",
+      filter_active_work: "Фильтр по активным работам",
+      all_active_work: "Все активные работы",
+      no_matching_work: "Нет активных машин с этой работой.",
       nav_repairing: "Машины в ремонте",
       nav_edit_cars: "Редактировать машины",
       nav_reports: "Отчёты и сотрудники",
@@ -191,7 +197,13 @@
       menu_btn: "☰ Menyu",
       admin_role: "Admin paneli",
       nav_add_car: "Mashina qabul qilish",
-      nav_assign: "Mashinaga usta biriktirish",
+      nav_assign: "Ustaxonadagi mashinalar",
+      active_machines: "Faol mashinalar",
+      repairing_machines: "Tuzatilayotgan mashinalar",
+      waiting_machines: "Tuzatilmayotgan mashinalar",
+      filter_active_work: "Faol ishlar bo'yicha saralash",
+      all_active_work: "Barcha faol ishlar",
+      no_matching_work: "Bu xizmat bo'yicha faol mashina yo'q.",
       nav_repairing: "Ustalar tuzatayotgan mashinalar",
       nav_edit_cars: "Mashinalarni tahrirlash",
       nav_reports: "Hisobotlar va ishchilar",
@@ -371,6 +383,7 @@
     intakeDebtorName: "",
     intakeDebtorPhone: "",
     debtParkFilter: null,
+    assignServiceFilter: "",
   };
 
   const $app = document.getElementById("app");
@@ -887,11 +900,9 @@
       0
     );
 
-    const assignEntries = buildQueueItemEntries(ad.queue);
-
     const tabs = [
       { id: "intake", icon: "🚗", label: t("nav_add_car") },
-      { id: "assign", icon: "👷‍♂️", label: t("nav_assign"), badge: assignEntries.length || "" },
+      { id: "assign", icon: "🚘", label: t("nav_assign"), badge: ad.queue.length || "" },
       { id: "repairing", icon: "🛠️", label: t("nav_repairing"), badge: reportedCount || ad.repairing.length || "", alert: reportedCount > 0 },
       { id: "edit_cars", icon: "✏️", label: t("nav_edit_cars") },
       { id: "reports", icon: "📊", label: t("nav_reports") },
@@ -1282,13 +1293,66 @@
     return entries;
   }
 
+  function queueItemServiceKey(item) {
+    return item.service_id
+      ? `service:${item.service_id}`
+      : `custom:${String(item.service_name || "").trim().toLocaleLowerCase()}`;
+  }
+
   function renderAdminAssign(ad) {
-    const entries = buildQueueItemEntries(ad.queue);
-    if (!entries.length) {
-      return `<div class="empty-box">${esc(t("queue_empty"))}</div>`;
+    const allEntries = buildQueueItemEntries(ad.queue);
+    const serviceOptionsByKey = new Map(ad.services.map((service) => [
+      `service:${service.id}`,
+      { key: `service:${service.id}`, name: svcName(service) },
+    ]));
+    for (const { item } of allEntries) {
+      const key = queueItemServiceKey(item);
+      if (!serviceOptionsByKey.has(key)) {
+        serviceOptionsByKey.set(key, { key, name: itemName(item) });
+      }
     }
+    const serviceOptions = Array.from(serviceOptionsByKey.values())
+      .sort((a, b) => a.name.localeCompare(b.name, state.lang));
+    if (state.assignServiceFilter && !serviceOptionsByKey.has(state.assignServiceFilter)) {
+      state.assignServiceFilter = "";
+    }
+    const entries = state.assignServiceFilter
+      ? allEntries.filter(({ item }) => queueItemServiceKey(item) === state.assignServiceFilter)
+      : allEntries;
+    const repairingCount = ad.queue.filter((order) => order.is_repairing).length;
+    const waitingCount = ad.queue.length - repairingCount;
     return `
-      <h2 class="section-title">👷‍♂️ ${esc(t("nav_assign"))} (${entries.length})</h2>
+      <h2 class="section-title">🚘 ${esc(t("nav_assign"))}</h2>
+      <div class="field machine-work-filter">
+        <label for="assign-service-filter">${esc(t("filter_active_work"))}</label>
+        <select class="input" id="assign-service-filter">
+          <option value="">${esc(t("all_active_work"))}</option>
+          ${serviceOptions.map((option) => `
+            <option value="${esc(option.key)}" ${state.assignServiceFilter === option.key ? "selected" : ""}>
+              ${esc(option.name)}
+            </option>
+          `).join("")}
+        </select>
+      </div>
+      <div class="machine-stats-grid">
+        <div class="card machine-stat-card">
+          <span>${esc(t("active_machines"))}</span>
+          <strong class="stat-value">${ad.queue.length}</strong>
+        </div>
+        <div class="card machine-stat-card machine-stat-repairing">
+          <span>${esc(t("repairing_machines"))}</span>
+          <strong class="stat-value">${repairingCount}</strong>
+        </div>
+        <div class="card machine-stat-card machine-stat-waiting">
+          <span>${esc(t("waiting_machines"))}</span>
+          <strong class="stat-value">${waitingCount}</strong>
+        </div>
+      </div>
+      ${!allEntries.length
+        ? `<div class="empty-box">${esc(t("queue_empty"))}</div>`
+        : !entries.length
+          ? `<div class="empty-box">${esc(t("no_matching_work"))}</div>`
+          : `<h3 class="machine-work-count">${esc(t("nav_assign"))} · ${entries.length}</h3>
       ${entries.map(({ order, item }, idx) => {
         const isRepairing = Boolean(item.worker_id);
         return `
@@ -1307,11 +1371,16 @@
             </span>
           </button>
         `;
-      }).join("")}
+      }).join("")}`}
     `;
   }
 
   function bindAdminAssign(ad) {
+    const serviceFilter = document.getElementById("assign-service-filter");
+    if (serviceFilter) serviceFilter.onchange = () => {
+      state.assignServiceFilter = serviceFilter.value;
+      render();
+    };
     document.querySelectorAll("[data-asg-iid]").forEach((btn) => {
       btn.onclick = () => {
         const order = ad.queue.find((o) => o.id === Number(btn.dataset.asgOid));
