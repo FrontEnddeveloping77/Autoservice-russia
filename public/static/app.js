@@ -70,6 +70,7 @@
       debt_total: "Общая сумма долга",
       car_plate: "Номер машины",
       car_plate_ph: "Например: 01 A 101 или А123ВС77",
+      owner_phone_opt: "Телефон владельца (необязательно)",
       select_services: "Выберите готовые услуги и/или напишите названия вручную:",
       custom_services_label: "Дополнительные работы (через запятую):",
       custom_services_ph: "Например: сварка, покраска или покраска 500 руб",
@@ -248,6 +249,7 @@
       debt_total: "Umumiy qarz summasi",
       car_plate: "Mashina raqami",
       car_plate_ph: "Masalan: 01 A 101 yoki А123ВС77",
+      owner_phone_opt: "Mashina egasining telefon raqami (ixtiyoriy)",
       select_services: "Tayyor xizmatlarni belgilang va/yoki nomini yozing:",
       custom_services_label: "Qo'shimcha ishlar (vergul bilan):",
       custom_services_ph: "Masalan: svarkalash, kraskalash yoki kraskalash 500 rubl",
@@ -379,6 +381,7 @@
     setupError: "",
     mobileMenuOpen: false,
     intakePaymentType: "cash",
+    intakeOwnerPhone: "",
     intakeTaxiParkId: null,
     intakeDebtorName: "",
     intakeDebtorPhone: "",
@@ -697,7 +700,7 @@
     const byOrder = new Map();
     for (const it of wd.assigned_items || []) {
       if (!byOrder.has(it.order_id)) {
-        const g = { order_id: it.order_id, car_plate: it.car_plate, items: [] };
+        const g = { order_id: it.order_id, car_plate: it.car_plate, owner_phone: it.owner_phone, items: [] };
         byOrder.set(it.order_id, g);
         groups.push(g);
       }
@@ -712,6 +715,7 @@
               <span style="color:var(--text-muted);font-weight:700">${esc(t("worker_you_fix"))}</span>
               <span class="plate-badge">🚗 ${esc(g.car_plate)}</span>
             </div>
+            ${g.owner_phone ? `<div style="color:var(--text-muted);font-weight:700;margin-bottom:10px">📞 +${esc(g.owner_phone)}</div>` : ""}
             ${g.items.map((it) => `
               <div class="task-item">
                 <div class="row-between" style="margin-bottom:10px">
@@ -970,6 +974,10 @@
           <input class="input" id="intake-plate" value="${esc(state.intakePlate)}" placeholder="${esc(t("car_plate_ph"))}" />
         </div>
         <div class="field">
+          <label>${esc(t("owner_phone_opt"))}</label>
+          <input class="input" type="tel" id="intake-owner-phone" value="${esc(state.intakeOwnerPhone)}" placeholder="+998 90 123 45 67" />
+        </div>
+        <div class="field">
           <label>${esc(t("select_services"))}</label>
           <div class="stack">
             ${ad.services.map((s) => `
@@ -1061,6 +1069,8 @@
   function bindAdminIntake(ad) {
     const plateEl = document.getElementById("intake-plate");
     plateEl.oninput = () => { state.intakePlate = plateEl.value; };
+    const ownerPhoneEl = document.getElementById("intake-owner-phone");
+    ownerPhoneEl.oninput = () => { state.intakeOwnerPhone = ownerPhoneEl.value; };
 
     const photoInput = document.getElementById("intake-debtor-photo");
     if (photoInput) photoInput.onchange = () => {
@@ -1201,6 +1211,7 @@
           }
           const orderPayload = {
             car_plate: carPlate,
+            owner_phone: state.intakeOwnerPhone,
             service_ids: serviceIds,
             custom_services: customServices,
           };
@@ -1221,6 +1232,7 @@
             });
           }
           state.intakePlate = "";
+          state.intakeOwnerPhone = "";
           state.intakeSelectedIds.clear();
           state.intakeCustom = [];
           state.intakePaymentType = "cash";
@@ -1366,6 +1378,7 @@
               <span class="queue-num">${idx + 1}</span>
               <div>
                 <div style="font-weight:900;font-size:18px">${esc(order.car_plate)}</div>
+                ${order.owner_phone ? `<div style="color:var(--text-muted);font-size:13px">📞 +${esc(order.owner_phone)}</div>` : ""}
                 <div style="color:var(--text-muted);font-size:13px">
                   ${esc(itemName(item))}${item.worker_name ? ` · 👷 ${esc(item.worker_name)}` : ""}
                 </div>
@@ -1448,6 +1461,7 @@
             <div class="row-between" style="margin-bottom:10px">
               <span class="plate-badge">🚗 ${esc(order.car_plate)}</span>
             </div>
+            ${order.owner_phone ? `<div style="color:var(--text-muted);font-weight:700;margin-bottom:10px">📞 +${esc(order.owner_phone)}</div>` : ""}
             ${order.repairing_items.map((it) => `
               <div class="task-item">
                 <div class="row-between" style="margin-bottom:8px">
@@ -1501,6 +1515,7 @@
               <button type="button" class="btn btn-danger btn-sm del-order-btn" data-oid="${order.id}">🗑️</button>
             </div>
           </div>
+          ${order.owner_phone ? `<div style="color:var(--text-muted);font-weight:700;margin-bottom:10px">📞 +${esc(order.owner_phone)}</div>` : ""}
           <div class="stack">
             ${order.items.map((it) => `
               <div class="row-between" style="background:var(--surface-2);padding:10px 12px;border-radius:10px">

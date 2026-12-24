@@ -551,6 +551,10 @@ def create_app(config: Config | None = None) -> FastAPI:
         plate = " ".join((body.get("car_plate") or "").split()).upper()
         if not 3 <= len(normalize_plate_key(plate)) <= 30 or len(plate) > 50:
             return json_err("bad_plate")
+        owner_phone_raw = (body.get("owner_phone") or "").strip()
+        owner_phone = normalize_phone(owner_phone_raw) if owner_phone_raw else None
+        if owner_phone_raw and owner_phone is None:
+            return json_err("bad_phone")
         try:
             service_ids = [int(value) for value in (body.get("service_ids") or [])]
             custom_items = _validate_custom_items(body.get("custom_services") or [])
@@ -612,6 +616,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             payment_type="debt",
             taxi_park_id=park_id,
             debtor_id=debtor_id,
+            owner_phone=owner_phone,
         )
         if not order:
             return json_err("create_failed")
@@ -640,7 +645,12 @@ def create_app(config: Config | None = None) -> FastAPI:
         if payment_type != "cash":
             return json_err("invalid_payment_type")
 
-        order = await db.create_car_order(plate, service_ids, custom_items)
+        owner_phone_raw = (body.get("owner_phone") or "").strip()
+        owner_phone = normalize_phone(owner_phone_raw) if owner_phone_raw else None
+        if owner_phone_raw and owner_phone is None:
+            return json_err("bad_phone")
+
+        order = await db.create_car_order(plate, service_ids, custom_items, owner_phone=owner_phone)
         if not order:
             return json_err("create_failed")
         return {"ok": True, "order": order}

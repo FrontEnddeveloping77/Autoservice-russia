@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS services (
 CREATE TABLE IF NOT EXISTS orders (
     id          {pk},
     car_plate   TEXT NOT NULL,
+    owner_phone TEXT,
     status      TEXT NOT NULL DEFAULT 'new'
                 CHECK (status IN ('new', 'in_progress', 'done', 'cancelled')),
     created_at  TEXT NOT NULL,
@@ -280,6 +281,8 @@ class Database:
             await self._conn.execute("ALTER TABLE orders ADD COLUMN taxi_park_id INTEGER")
         if "debtor_id" not in order_columns:
             await self._conn.execute("ALTER TABLE orders ADD COLUMN debtor_id INTEGER")
+        if "owner_phone" not in order_columns:
+            await self._conn.execute("ALTER TABLE orders ADD COLUMN owner_phone TEXT")
         cur = await self._conn.execute("PRAGMA table_info(debtors)")
         debtor_columns = {row[1] for row in await cur.fetchall()}
         await cur.close()
@@ -321,6 +324,9 @@ class Database:
                 )
                 await conn.execute(
                     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS debtor_id INTEGER"
+                )
+                await conn.execute(
+                    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS owner_phone TEXT"
                 )
                 await conn.execute(
                     "ALTER TABLE debtors ADD COLUMN IF NOT EXISTS photo_data BYTEA"
@@ -839,6 +845,7 @@ class Database:
         payment_type: str = "cash",
         taxi_park_id: int | None = None,
         debtor_id: int | None = None,
+        owner_phone: str | None = None,
     ):
         items_to_insert = []
         for service_id in service_ids:
@@ -858,9 +865,9 @@ class Database:
 
         order_id = await self._insert_id(
             "INSERT INTO orders "
-            "(car_plate, status, payment_type, taxi_park_id, debtor_id, created_at) "
-            "VALUES (?, 'new', ?, ?, ?, ?)",
-            (car_plate, payment_type, taxi_park_id, debtor_id, utcnow()),
+            "(car_plate, owner_phone, status, payment_type, taxi_park_id, debtor_id, created_at) "
+            "VALUES (?, ?, 'new', ?, ?, ?, ?)",
+            (car_plate, owner_phone, payment_type, taxi_park_id, debtor_id, utcnow()),
             commit=False,
         )
         debt_amount = sum(int(price) for _, _, price, _ in items_to_insert)
@@ -976,7 +983,7 @@ class Database:
 
     async def list_worker_assigned_items(self, worker_id: int):
         return await self._all(
-            "SELECT oi.*, o.car_plate, s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
+            "SELECT oi.*, o.car_plate, o.owner_phone, s.name_uz AS service_name_uz, s.name_ru AS service_name_ru "
             "FROM order_items oi "
             "JOIN orders o ON o.id = oi.order_id "
             "LEFT JOIN services s ON s.id = oi.service_id "
