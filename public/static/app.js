@@ -69,7 +69,8 @@
       debtor_count: "Общее количество должников",
       debt_total: "Общая сумма долга",
       car_plate: "Номер машины",
-      car_plate_ph: "Например: 01 A 101 или А123ВС77",
+      car_plate_ph: "Например: А123ВС 77 или Х123ХХ 799",
+      phone_ph: "+7 900 123-45-67",
       owner_phone_opt: "Телефон владельца (необязательно)",
       select_services: "Выберите готовые услуги и/или напишите названия вручную:",
       custom_services_label: "Дополнительные работы (через запятую):",
@@ -151,7 +152,7 @@
         bad_password: "Пароль минимум 4 символа.",
         bad_phone: "Неверный формат телефона.",
         duplicate_login: "Сотрудник с таким логином уже существует.",
-        bad_plate: "Введите корректный номер машины (минимум 3 символа).",
+        bad_plate: "Введите российский номер машины (минимум 3 символа).",
         bad_custom_services: "Напишите названия работ (например: сварка, покраска).",
         no_services: "Выберите или добавьте хотя бы одну работу.",
         bad_service_name: "Название услуги от 2 до 80 символов.",
@@ -248,7 +249,8 @@
       debtor_count: "Umumiy qarzdorlar soni",
       debt_total: "Umumiy qarz summasi",
       car_plate: "Mashina raqami",
-      car_plate_ph: "Masalan: 01 A 101 yoki А123ВС77",
+      car_plate_ph: "Masalan: А123ВС 77 yoki Х123ХХ 799",
+      phone_ph: "+7 900 123-45-67",
       owner_phone_opt: "Mashina egasining telefon raqami (ixtiyoriy)",
       select_services: "Tayyor xizmatlarni belgilang va/yoki nomini yozing:",
       custom_services_label: "Qo'shimcha ishlar (vergul bilan):",
@@ -330,7 +332,7 @@
         bad_password: "Parol kamida 4 ta belgi bo'lishi kerak.",
         bad_phone: "Telefon raqami noto'g'ri.",
         duplicate_login: "Bu login bilan ishchi allaqachon bor.",
-        bad_plate: "Mashina raqamini to'g'ri kiriting (kamida 3 belgi).",
+        bad_plate: "Rossiya avtomobil raqamini kiriting (kamida 3 belgi).",
         bad_custom_services: "Ish nomini to'g'ri yozing (masalan: svarkalash, kraskalash).",
         no_services: "Kamida bitta ishni tanlang yoki yozing.",
         bad_service_name: "Xizmat nomi 2–80 belgi bo'lishi kerak.",
@@ -975,7 +977,7 @@
         </div>
         <div class="field">
           <label>${esc(t("owner_phone_opt"))}</label>
-          <input class="input" type="tel" id="intake-owner-phone" value="${esc(state.intakeOwnerPhone)}" placeholder="+998 90 123 45 67" />
+          <input class="input" type="tel" id="intake-owner-phone" value="${esc(state.intakeOwnerPhone)}" placeholder="${esc(t("phone_ph"))}" />
         </div>
         <div class="field">
           <label>${esc(t("select_services"))}</label>
@@ -1032,7 +1034,7 @@
           </div>
           <div class="field">
             <label>${esc(t("debtor_phone"))}</label>
-            <input class="input" type="tel" id="intake-debtor-phone" value="${esc(state.intakeDebtorPhone)}" />
+            <input class="input" type="tel" id="intake-debtor-phone" value="${esc(state.intakeDebtorPhone)}" placeholder="${esc(t("phone_ph"))}" />
           </div>
           <div class="field">
             <label>${esc(t("debtor_photo"))}</label>
@@ -1795,7 +1797,7 @@
         <form id="worker-form">
           <div class="field"><label>${esc(t("full_name"))}</label><input class="input" id="wf-name" value="${esc(existing ? existing.full_name : "")}" required /></div>
           <div class="field"><label>${esc(t("specialty"))}</label><input class="input" id="wf-spec" value="${esc(existing ? existing.specialty : "")}" required /></div>
-          <div class="field"><label>${esc(t("phone_opt"))}</label><input class="input" id="wf-phone" value="${esc(existing && existing.phone ? "+" + existing.phone : "")}" /></div>
+          <div class="field"><label>${esc(t("phone_opt"))}</label><input class="input" type="tel" id="wf-phone" value="${esc(existing && existing.phone ? "+" + existing.phone : "")}" placeholder="${esc(t("phone_ph"))}" /></div>
           <div class="field"><label>${esc(t("login_label"))}</label><input class="input" id="wf-login" value="${esc(existing ? existing.login : "")}" required /></div>
           <div class="field"><label>${esc(existing ? t("new_password_opt") : t("password_label"))}</label><input class="input" type="text" id="wf-pw" ${existing ? "" : "required"} /></div>
           <button type="submit" class="btn btn-primary btn-block">${esc(t("save"))}</button>

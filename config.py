@@ -43,11 +43,11 @@ def load_config() -> Config:
     if not session_secret:
         session_secret = f"{admin_login}:{admin_password}:ekonom-secret"
 
-    tz_name = os.getenv("TIMEZONE", "Asia/Tashkent").strip() or "Asia/Tashkent"
+    tz_name = os.getenv("TIMEZONE", "Europe/Moscow").strip() or "Europe/Moscow"
     try:
         tz = ZoneInfo(tz_name)
     except Exception:
-        tz = ZoneInfo("Asia/Tashkent")
+        tz = ZoneInfo("Europe/Moscow")
 
     is_vercel = bool(os.getenv("VERCEL"))
     raw_db_url = (

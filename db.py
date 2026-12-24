@@ -809,10 +809,16 @@ class Database:
         )
 
     async def list_services(self):
-        return await self._all("SELECT * FROM services WHERE is_active = 1 ORDER BY name_key, currency")
+        return await self._all(
+            "SELECT * FROM services WHERE is_active = 1 AND currency = 'RUB' "
+            "ORDER BY name_key"
+        )
 
     async def get_service(self, service_id: int):
-        return await self._one("SELECT * FROM services WHERE id = ? AND is_active = 1", (service_id,))
+        return await self._one(
+            "SELECT * FROM services WHERE id = ? AND is_active = 1 AND currency = 'RUB'",
+            (service_id,),
+        )
 
     async def update_service(self, service_id: int, **fields) -> bool:
         allowed = {"name", "name_key", "name_uz", "name_ru", "price", "currency"}

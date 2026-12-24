@@ -12,17 +12,15 @@ def clean_digits(raw: str) -> str:
 
 
 def normalize_phone(raw: str):
-    """Ixtiyoriy telefon raqamni yagona ko'rinishga keltiradi."""
+    """Rossiya telefon raqamini yagona ko'rinishga keltiradi."""
     d = clean_digits(raw)
     if not d:
         return None
-    if len(d) == 9:
-        d = "998" + d
-    elif len(d) == 10:
+    if len(d) == 10:
         d = "7" + d
     elif len(d) == 11 and d.startswith("8"):
         d = "7" + d[1:]
-    if (len(d) == 12 and d.startswith("998")) or (len(d) == 11 and d.startswith("7")):
+    if len(d) == 11 and d.startswith("7"):
         return d
     return None
 
@@ -49,11 +47,13 @@ def normalize_plate_key(raw: str) -> str:
 
 _CUSTOM_SVC_RE = re.compile(
     r"^(?P<name>.+?)\s*(?:[-–—:]\s*)?(?P<price>\d[\d\s_]*)"
-    r"(?:\s*(?P<cur>rubl|rub|руб\.?|рублей|рубля|₽|so['ʻʼ’`]?m|som|sum|uzs|сум(?:ов|а)?|р\.?|r))?\.?$",
+    r"(?:\s*(?P<cur>rubl|rub|руб\.?|рублей|рубля|₽|р\.?|r))?\.?$",
     re.IGNORECASE,
 )
-
-_UZS_CURS = ("so", "som", "sum", "uzs", "сум")
+_UZS_PRICE_RE = re.compile(
+    r"\d[\d\s_]*(?:\s*(?:so['ʻʼ’`]?m|som|sum|uzs|сум(?:ов|а)?))(?=$|[\s.,;])",
+    re.IGNORECASE,
+)
 
 
 def parse_custom_services(raw: str, allow_unpriced: bool = True):
@@ -63,6 +63,8 @@ def parse_custom_services(raw: str, allow_unpriced: bool = True):
         return None
     items = []
     for part in parts:
+        if _UZS_PRICE_RE.search(part):
+            return None
         m = _CUSTOM_SVC_RE.match(part)
         if m:
             name = " ".join(m.group("name").rstrip("-–—: ").split())
