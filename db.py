@@ -127,6 +127,13 @@ CREATE TABLE IF NOT EXISTS payments (
     created_at  TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS expenses (
+    id         {pk},
+    name       TEXT NOT NULL,
+    amount     INTEGER NOT NULL CHECK (amount > 0),
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS worker_shifts (
     id            {pk},
     worker_id     INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
@@ -556,6 +563,24 @@ class Database:
             "SELECT * FROM taxi_parks WHERE id = ? AND is_active = 1",
             (park_id,),
         )
+
+    async def add_expense(self, name: str, amount: int) -> int:
+        return await self._insert_id(
+            "INSERT INTO expenses (name, amount, created_at) VALUES (?, ?, ?)",
+            (name, amount, utcnow()),
+        )
+
+    async def list_expenses(self):
+        return await self._all(
+            "SELECT id, name, amount, created_at FROM expenses ORDER BY created_at DESC, id DESC"
+        )
+
+    async def update_expense(self, expense_id: int, name: str, amount: int) -> bool:
+        rc = await self._exec(
+            "UPDATE expenses SET name = ?, amount = ? WHERE id = ?",
+            (name, amount, expense_id),
+        )
+        return rc > 0
 
     async def add_debtor(
         self,
@@ -1562,4 +1587,17 @@ class Database:
                 income_map["UZS"] = income_map.get("UZS", 0) + int(archived["uzs"])
 
         income_list = [{"currency": c, "total": t} for c, t in sorted(income_map.items()) if t > 0]
-        return {"arrived": arrived_total, "done": done_total, "income": income_list}
+        expenses = await self._one(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses "
+            "WHERE created_at >= ? AND created_at < ?",
+            (start_utc, end_utc),
+        )
+        expense_total = int(expenses["total"]) if expenses else 0
+        rub_income = income_map.get("RUB", 0)
+        return {
+            "arrived": arrived_total,
+            "done": done_total,
+            "income": income_list,
+            "expenses": expense_total,
+            "profit": rub_income - expense_total,
+        }

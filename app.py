@@ -286,6 +286,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             "today_label": now_local.strftime("%d.%m.%Y"),
             "month_label": now_local.strftime("%m.%Y"),
             "reports": {"today": rep_today, "month": rep_month, "all": rep_all},
+            "expenses": await db.list_expenses(),
             "workers": workers,
             "services": services,
             "taxi_parks": taxi_parks,
@@ -294,6 +295,33 @@ def create_app(config: Config | None = None) -> FastAPI:
             "repairing": repairing,
             "attendance": attendance,
         }
+
+    @app.post("/api/admin/expenses")
+    async def api_admin_add_expense(request: Request, sess=Depends(require_admin)):
+        body = await _json_body(request)
+        raw_name = body.get("name")
+        name = " ".join(raw_name.split()) if isinstance(raw_name, str) else ""
+        amount = parse_price(body.get("amount"))
+        if not 2 <= len(name) <= 100:
+            return json_err("bad_expense_name")
+        if amount is None or amount <= 0:
+            return json_err("bad_expense_amount")
+        expense_id = await db.add_expense(name, amount)
+        return {"ok": True, "expense_id": expense_id}
+
+    @app.put("/api/admin/expenses/{expense_id}")
+    async def api_admin_update_expense(expense_id: int, request: Request, sess=Depends(require_admin)):
+        body = await _json_body(request)
+        raw_name = body.get("name")
+        name = " ".join(raw_name.split()) if isinstance(raw_name, str) else ""
+        amount = parse_price(body.get("amount"))
+        if not 2 <= len(name) <= 100:
+            return json_err("bad_expense_name")
+        if amount is None or amount <= 0:
+            return json_err("bad_expense_amount")
+        if not await db.update_expense(expense_id, name, amount):
+            return json_err("not_found", status=404)
+        return {"ok": True}
 
     @app.post("/api/admin/workers")
     async def api_admin_add_worker(request: Request, sess=Depends(require_admin)):

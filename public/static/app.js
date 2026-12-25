@@ -32,6 +32,12 @@
       nav_attendance: "Приход / Уход",
       nav_workers: "Сотрудники",
       nav_services: "Услуги",
+      nav_expenses: "Расходы",
+      add_expense: "➕ Добавить расход",
+      expense_name: "Название расхода",
+      expense_amount: "Сумма (руб.)",
+      expenses_total: "Расходы",
+      profit_after_expenses: "Прибыль после расходов",
       nav_taxi_parks: "Таксопарки",
       nav_debtors: "Должники",
       add_taxi_park: "➕ Добавить таксопарк",
@@ -156,6 +162,8 @@
         bad_custom_services: "Напишите названия работ (например: сварка, покраска).",
         no_services: "Выберите или добавьте хотя бы одну работу.",
         bad_service_name: "Название услуги от 2 до 80 символов.",
+        bad_expense_name: "Название расхода должно содержать от 2 до 100 символов.",
+        bad_expense_amount: "Введите сумму расхода больше нуля.",
         bad_taxi_park_name: "Название таксопарка от 2 до 80 символов.",
         duplicate_taxi_park: "Такой таксопарк уже существует.",
         taxi_park_required: "Выберите таксопарк.",
@@ -212,6 +220,12 @@
       nav_attendance: "Keldi / Ketdi",
       nav_workers: "Ishchilar",
       nav_services: "Xizmatlar",
+      nav_expenses: "Xarajatlar",
+      add_expense: "➕ Xarajat qo'shish",
+      expense_name: "Xarajat nomi",
+      expense_amount: "Summasi (rubl)",
+      expenses_total: "Xarajatlar",
+      profit_after_expenses: "Xarajatlardan keyingi foyda",
       nav_taxi_parks: "Taksoparklar",
       nav_debtors: "Qarzdorlar",
       add_taxi_park: "➕ Taksopark qo'shish",
@@ -336,6 +350,8 @@
         bad_custom_services: "Ish nomini to'g'ri yozing (masalan: svarkalash, kraskalash).",
         no_services: "Kamida bitta ishni tanlang yoki yozing.",
         bad_service_name: "Xizmat nomi 2–80 belgi bo'lishi kerak.",
+        bad_expense_name: "Xarajat nomi 2–100 belgi bo'lishi kerak.",
+        bad_expense_amount: "Noldan katta xarajat summasini kiriting.",
         bad_taxi_park_name: "Taksopark nomi 2–80 belgi bo'lishi kerak.",
         duplicate_taxi_park: "Bu taksopark allaqachon mavjud.",
         taxi_park_required: "Taksoparkni tanlang.",
@@ -898,7 +914,7 @@
     const ad = state.adminData || {
       reports: { today: {}, month: {}, all: {} },
       workers: [], services: [], queue: [], repairing: [], attendance: [],
-      taxi_parks: [], debt_report: { summary: {}, debtors: [] },
+      expenses: [], taxi_parks: [], debt_report: { summary: {}, debtors: [] },
     };
 
     const reportedCount = ad.repairing.reduce(
@@ -915,6 +931,7 @@
       { id: "attendance", icon: "🎥", label: t("nav_attendance"), badge: ad.attendance.length || "" },
       { id: "workers", icon: "👥", label: t("nav_workers") },
       { id: "services", icon: "🧾", label: t("nav_services") },
+      { id: "expenses", icon: "💸", label: t("nav_expenses") },
       { id: "taxi_parks", icon: "🚕", label: t("nav_taxi_parks") },
       { id: "debtors", icon: "💳", label: t("nav_debtors") },
     ];
@@ -928,6 +945,7 @@
     else if (state.adminTab === "attendance") body = renderAdminAttendance(ad);
     else if (state.adminTab === "workers") body = renderAdminWorkers(ad);
     else if (state.adminTab === "services") body = renderAdminServices(ad);
+    else if (state.adminTab === "expenses") body = renderAdminExpenses(ad);
     else if (state.adminTab === "taxi_parks") body = renderAdminTaxiParks(ad);
     else if (state.adminTab === "debtors") body = renderAdminDebtors(ad);
 
@@ -962,6 +980,7 @@
     else if (state.adminTab === "reports") bindAdminReports(ad);
     else if (state.adminTab === "workers") bindAdminWorkers(ad);
     else if (state.adminTab === "services") bindAdminServices(ad);
+    else if (state.adminTab === "expenses") bindAdminExpenses(ad);
     else if (state.adminTab === "taxi_parks") bindAdminTaxiParks(ad);
     else if (state.adminTab === "debtors") bindAdminDebtors(ad);
   }
@@ -1690,6 +1709,14 @@
           <span style="color:var(--text-muted)">💰 ${esc(t("income"))}:</span>
           <span class="stat-value" style="font-size:22px">${esc(inc)}</span>
         </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:8px">
+          <span style="color:var(--text-muted)">💸 ${esc(t("expenses_total"))}:</span>
+          <strong>${fmtAmt(rep.expenses || 0)} ${esc(t("rub"))}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:4px">
+          <span style="color:var(--text-muted)">📈 ${esc(t("profit_after_expenses"))}:</span>
+          <span class="stat-value" style="font-size:22px">${fmtAmt(rep.profit || 0)} ${esc(t("rub"))}</span>
+        </div>
       </div>
     `;
   }
@@ -1862,6 +1889,90 @@
         `).join("") || `<div class="card">${esc(t("choose_taxi_park"))}</div>`}
       </div>
     `;
+  }
+
+  function renderAdminExpenses(ad) {
+    const expenses = ad.expenses || [];
+    return `
+      <div class="section-title">
+        <span>💸 ${esc(t("nav_expenses"))} (${expenses.length})</span>
+      </div>
+      <form id="expense-form" class="card">
+        <div class="field">
+          <label for="expense-name">${esc(t("expense_name"))}</label>
+          <input class="input" id="expense-name" maxlength="100" required />
+        </div>
+        <div class="field">
+          <label for="expense-amount">${esc(t("expense_amount"))}</label>
+          <input class="input" id="expense-amount" type="number" min="1" step="1" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">${esc(t("add_expense"))}</button>
+      </form>
+      <div class="stack">
+        ${expenses.map((expense) => `
+          <div class="card" style="margin:0">
+            <div class="row-between">
+              <div>
+                <strong style="font-size:17px">${esc(expense.name)}</strong>
+                <div class="stat-value" style="font-size:20px">${fmtAmt(expense.amount)} ${esc(t("rub"))}</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm edit-expense-btn" data-expense-id="${expense.id}">
+                ✏️ ${esc(t("edit_btn"))}
+              </button>
+            </div>
+          </div>
+        `).join("") || `<div class="card">${esc(t("no_data"))}</div>`}
+      </div>
+    `;
+  }
+
+  function bindAdminExpenses(ad) {
+    async function saveExpense(form, expenseId = null) {
+      const name = form.querySelector("#expense-name").value.trim();
+      const amount = form.querySelector("#expense-amount").value;
+      try {
+        await api(expenseId ? `/api/admin/expenses/${expenseId}` : "/api/admin/expenses", {
+          method: expenseId ? "PUT" : "POST",
+          body: JSON.stringify({ name, amount }),
+        });
+        if (expenseId) closeModal();
+        toast(t("msg_saved"), "ok");
+        await refreshRoleData();
+        render();
+      } catch (err) {
+        toast(errText(err.message), "err");
+      }
+    }
+
+    document.getElementById("expense-form").onsubmit = (event) => {
+      event.preventDefault();
+      saveExpense(event.currentTarget);
+    };
+
+    document.querySelectorAll(".edit-expense-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const expense = (ad.expenses || []).find((item) => item.id === Number(btn.dataset.expenseId));
+        if (!expense) return;
+        openModal(t("edit_btn"), `
+          <form id="expense-edit-form">
+            <div class="field">
+              <label for="expense-name">${esc(t("expense_name"))}</label>
+              <input class="input" id="expense-name" maxlength="100" value="${esc(expense.name)}" required />
+            </div>
+            <div class="field">
+              <label for="expense-amount">${esc(t("expense_amount"))}</label>
+              <input class="input" id="expense-amount" type="number" min="1" step="1" value="${expense.amount}" required />
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">${esc(t("save"))}</button>
+          </form>
+        `, (bodyEl) => {
+          bodyEl.querySelector("#expense-edit-form").onsubmit = (event) => {
+            event.preventDefault();
+            saveExpense(event.currentTarget, expense.id);
+          };
+        });
+      };
+    });
   }
 
   function bindAdminTaxiParks(ad) {
