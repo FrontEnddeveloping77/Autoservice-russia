@@ -480,19 +480,18 @@ def create_app(config: Config | None = None) -> FastAPI:
         validated = []
         for it in raw_items:
             name = " ".join((it.get("name") or "").split())
-            price = parse_price(it.get("price"))
             cur = it.get("currency", "RUB")
             sid = int(it["service_id"]) if it.get("service_id") else None
-            if not 2 <= len(name) <= 80 or price is None or cur != "RUB":
+            if not 2 <= len(name) <= 80 or cur != "RUB":
                 return None
-            validated.append({"service_id": sid, "name": name, "price": price, "currency": cur})
+            validated.append({"service_id": sid, "name": name, "price": None, "currency": cur})
         return validated
 
     @app.post("/api/admin/orders/parse-custom")
     async def api_admin_parse_custom(request: Request, sess=Depends(require_admin)):
         body = await _json_body(request)
         parsed = parse_custom_services(body.get("text") or "", allow_unpriced=True)
-        if not parsed:
+        if not parsed or any(item["price"] is not None for item in parsed):
             return json_err("bad_custom_services")
         return {"ok": True, "items": parsed}
 
@@ -699,8 +698,12 @@ def create_app(config: Config | None = None) -> FastAPI:
         return {"ok": True, "assigned": assigned}
 
     @app.post("/api/admin/order-items/{item_id}/confirm-done")
-    async def api_admin_confirm_item_done(item_id: int, sess=Depends(require_admin)):
-        item = await db.confirm_order_item_done(item_id)
+    async def api_admin_confirm_item_done(item_id: int, request: Request, sess=Depends(require_admin)):
+        body = await _json_body(request)
+        price = parse_price(body.get("price"))
+        if price is None:
+            return json_err("bad_price")
+        item = await db.confirm_order_item_done(item_id, price)
         if not item:
             return json_err("not_found", status=404)
         return {"ok": True, "item": item}
@@ -732,17 +735,6 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.delete("/api/admin/orders/{order_id}")
     async def api_admin_delete_order(order_id: int, sess=Depends(require_admin)):
         if not await db.delete_order(order_id):
-            return json_err("not_found", status=404)
-        return {"ok": True}
-
-    @app.put("/api/admin/orders/{order_id}/items/{item_id}/price")
-    async def api_admin_update_item_price(order_id: int, item_id: int, request: Request, sess=Depends(require_admin)):
-        body = await _json_body(request)
-        price = parse_price(body.get("price"))
-        currency = body.get("currency", "RUB")
-        if price is None or currency != "RUB":
-            return json_err("bad_price")
-        if not await db.update_order_item_price(item_id, order_id, price, currency):
             return json_err("not_found", status=404)
         return {"ok": True}
 
@@ -844,9 +836,13 @@ def create_app(config: Config | None = None) -> FastAPI:
         }
 
     @app.post("/api/worker/items/{item_id}/report-done")
-    async def api_worker_report_done(item_id: int, sess=Depends(require_worker)):
+    async def api_worker_report_done(item_id: int, request: Request, sess=Depends(require_worker)):
+        body = await _json_body(request)
+        price = parse_price(body.get("price"))
+        if price is None:
+            return json_err("bad_price")
         wid = sess["worker_id"]
-        item = await db.mark_item_worker_reported_done(item_id, wid)
+        item = await db.mark_item_worker_reported_done(item_id, wid, price)
         if not item:
             return json_err("not_found", status=404)
         if item.get("already_reported"):

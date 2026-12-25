@@ -57,6 +57,52 @@ class RussianCurrencyServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["expenses"], 2500)
         self.assertEqual(report["profit"], 7500)
 
+    async def test_order_price_is_set_when_work_is_confirmed(self):
+        order = await self.db.create_car_order("A123BC", [self.rub_service_id], [])
+        item = order["items"][0]
+
+        self.assertEqual(item["price_confirmed"], 0)
+        self.assertEqual(item["price"], 1)
+
+        completed = await self.db.confirm_order_item_done(item["id"], 12500)
+
+        self.assertTrue(completed["completed_order"])
+        self.assertEqual(completed["price"], 12500)
+        payment = await self.db._one(
+            "SELECT amount FROM payments WHERE order_id = ?",
+            (order["id"],),
+        )
+        self.assertEqual(payment["amount"], 12500)
+
+    async def test_debt_amount_is_created_after_final_price_is_set(self):
+        park_id = await self.db.add_taxi_park("Park")
+        debtor_id = await self.db.add_debtor(
+            park_id,
+            "Test Debtor",
+            "79001234567",
+            b"photo",
+            "image/jpeg",
+        )
+        order = await self.db.create_car_order(
+            "A123BC",
+            [self.rub_service_id],
+            [],
+            payment_type="debt",
+            taxi_park_id=park_id,
+            debtor_id=debtor_id,
+        )
+
+        self.assertIsNone(
+            await self.db._one("SELECT id FROM debts WHERE order_id = ?", (order["id"],))
+        )
+        await self.db.confirm_order_item_done(order["items"][0]["id"], 18000)
+
+        debt = await self.db._one(
+            "SELECT amount FROM debts WHERE order_id = ?",
+            (order["id"],),
+        )
+        self.assertEqual(debt["amount"], 18000)
+
 
 if __name__ == "__main__":
     unittest.main()

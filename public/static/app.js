@@ -80,10 +80,11 @@
       owner_phone_opt: "Телефон владельца (необязательно)",
       select_services: "Выберите готовые услуги и/или напишите названия вручную:",
       custom_services_label: "Дополнительные работы (через запятую):",
-      custom_services_ph: "Например: сварка, покраска или покраска 500 руб",
+      custom_services_ph: "Например: сварка, покраска",
       add_text_btn: "Добавить в список",
       accept_car_btn: "Принять машину",
-      choose_price_for: "Выберите цену для работы",
+      choose_price_for: "Укажите стоимость работы",
+      price_not_set: "Стоимость укажут после завершения",
       btn_price_custom: "✏️ Ввести вручную",
       manual_price_ph: "Например: 1500",
       save: "Сохранить",
@@ -268,10 +269,11 @@
       owner_phone_opt: "Mashina egasining telefon raqami (ixtiyoriy)",
       select_services: "Tayyor xizmatlarni belgilang va/yoki nomini yozing:",
       custom_services_label: "Qo'shimcha ishlar (vergul bilan):",
-      custom_services_ph: "Masalan: svarkalash, kraskalash yoki kraskalash 500 rubl",
+      custom_services_ph: "Masalan: svarkalash, kraskalash",
       add_text_btn: "Ro'yxatga qo'shish",
       accept_car_btn: "Mashinani qabul qilish",
-      choose_price_for: "Ish uchun narxni tanlang",
+      choose_price_for: "Ish narxini kiriting",
+      price_not_set: "Narxi ish tugagach kiritiladi",
       btn_price_custom: "✏️ O'zim yozaman",
       manual_price_ph: "Masalan: 1500",
       save: "Saqlash",
@@ -738,7 +740,9 @@
               <div class="task-item">
                 <div class="row-between" style="margin-bottom:10px">
                   <strong style="font-size:17px">${esc(itemName(it))}</strong>
-                  <span class="pill pill-yellow">${fmtAmt(it.price)} ${esc(curLabel(it.currency))}</span>
+                  <span class="pill ${it.price_confirmed ? "pill-yellow" : "pill-muted"}">
+                    ${esc(it.price_confirmed ? `${fmtAmt(it.price)} ${curLabel(it.currency)}` : t("price_not_set"))}
+                  </span>
                 </div>
                 ${it.worker_reported_done
                   ? `<div class="pill pill-blue" style="width:100%;justify-content:center;padding:10px">${esc(t("worker_waiting_admin"))}</div>`
@@ -781,17 +785,22 @@
     document.getElementById("btn-w-arrived").onclick = () => openVideoAttendanceModal("arrive");
     document.getElementById("btn-w-left").onclick = () => openVideoAttendanceModal("leave");
     document.querySelectorAll(".worker-fin-btn").forEach((btn) => {
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          await api(`/api/worker/items/${btn.dataset.id}/report-done`, { method: "POST" });
-          toast(t("msg_reported_done"), "ok");
-          await refreshRoleData();
-          render();
-        } catch (err) {
-          toast(errText(err.message), "err");
-          btn.disabled = false;
-        }
+      btn.onclick = () => {
+        openPricePickerModal(itemName((wd.assigned_items || []).find((it) => String(it.id) === btn.dataset.id) || {}), async (price) => {
+          btn.disabled = true;
+          try {
+            await api(`/api/worker/items/${btn.dataset.id}/report-done`, {
+              method: "POST",
+              body: JSON.stringify({ price }),
+            });
+            toast(t("msg_reported_done"), "ok");
+            await refreshRoleData();
+            render();
+          } catch (err) {
+            toast(errText(err.message), "err");
+            btn.disabled = false;
+          }
+        });
       };
     });
   }
@@ -1196,19 +1205,6 @@
       }).filter(Boolean);
       const pendingItems = [...selectedSvcItems, ...state.intakeCustom];
 
-      const resolveNextPrice = () => {
-        const nextItem = pendingItems.find((c) => !c.price);
-        if (!nextItem) {
-          submitCarOrder(plate, [], pendingItems);
-          return;
-        }
-        openPricePickerModal(nextItem.name, (price, currency) => {
-          nextItem.price = price;
-          nextItem.currency = currency;
-          resolveNextPrice();
-        });
-      };
-
       const submitCarOrder = async (carPlate, serviceIds, customServices) => {
         try {
           if (state.intakePaymentType === "debt") {
@@ -1269,7 +1265,7 @@
         }
       };
 
-      resolveNextPrice();
+      submitCarOrder(plate, [], pendingItems);
     };
   }
 
@@ -1429,7 +1425,7 @@
         if (item.worker_id) {
           openModal(`${order.car_plate} — ${itemName(item)}`, `
             <div class="card" style="margin:0">
-              <strong>${esc(itemName(item))}</strong> (${fmtAmt(item.price)} ${esc(curLabel(item.currency))})
+              <strong>${esc(itemName(item))}</strong> (${esc(item.price_confirmed ? `${fmtAmt(item.price)} ${curLabel(item.currency)}` : t("price_not_set"))})
               <div style="margin-top:8px;color:var(--text-muted)">👷 ${esc(item.worker_name || "-")}</div>
             </div>
           `);
@@ -1486,7 +1482,7 @@
             ${order.repairing_items.map((it) => `
               <div class="task-item">
                 <div class="row-between" style="margin-bottom:8px">
-                  <strong>${esc(itemName(it))} (${fmtAmt(it.price)} ${esc(curLabel(it.currency))})</strong>
+                  <strong>${esc(itemName(it))} (${esc(it.price_confirmed ? `${fmtAmt(it.price)} ${curLabel(it.currency)}` : t("price_not_set"))})</strong>
                   <span class="pill ${it.worker_reported_done ? "pill-green" : "pill-yellow"}">
                     ${esc(it.worker_reported_done ? t("reported_badge") : t("in_progress_badge"))}
                   </span>
@@ -1494,7 +1490,12 @@
                 <div style="color:var(--text-muted);font-weight:700;margin-bottom:10px">
                   👷 ${esc(it.worker_name)} (${esc(it.worker_specialty)})
                 </div>
-                <button type="button" class="btn btn-success btn-block confirm-item-btn" data-itemid="${it.id}">
+                <button
+                  type="button"
+                  class="btn btn-success btn-block confirm-item-btn"
+                  data-itemid="${it.id}"
+                  data-price="${it.price_confirmed ? it.price : ""}"
+                >
                   ${esc(t("confirm_worker_done"))}
                 </button>
               </div>
@@ -1507,16 +1508,26 @@
 
   function bindAdminRepairing() {
     document.querySelectorAll(".confirm-item-btn").forEach((btn) => {
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          const res = await api(`/api/admin/order-items/${btn.dataset.itemid}/confirm-done`, { method: "POST" });
-          toast(res.item.completed_order ? t("msg_car_completed") : t("msg_confirmed_done"), "ok");
-          await refreshRoleData();
-          render();
-        } catch (err) {
-          toast(errText(err.message), "err");
-          btn.disabled = false;
+      btn.onclick = () => {
+        const saveCompletion = async (price) => {
+          btn.disabled = true;
+          try {
+            const res = await api(`/api/admin/order-items/${btn.dataset.itemid}/confirm-done`, {
+              method: "POST",
+              body: JSON.stringify({ price }),
+            });
+            toast(res.item.completed_order ? t("msg_car_completed") : t("msg_confirmed_done"), "ok");
+            await refreshRoleData();
+            render();
+          } catch (err) {
+            toast(errText(err.message), "err");
+            btn.disabled = false;
+          }
+        };
+        if (btn.dataset.price) {
+          saveCompletion(Number(btn.dataset.price));
+        } else {
+          openPricePickerModal(t("confirm_worker_done"), saveCompletion);
         }
       };
     });
@@ -1543,12 +1554,11 @@
                 <div>
                   <strong>${it.status === "done" ? "✅" : "🛠️"} ${esc(itemName(it))}</strong>
                   <div style="font-size:13px;color:var(--text-muted)">
-                    ${fmtAmt(it.price)} ${esc(curLabel(it.currency))}${it.worker_name ? ` · 👷 ${esc(it.worker_name)}` : ""}
+                    ${it.price_confirmed ? `${fmtAmt(it.price)} ${esc(curLabel(it.currency))}` : esc(t("price_not_set"))}${it.worker_name ? ` · 👷 ${esc(it.worker_name)}` : ""}
                   </div>
                 </div>
                 ${it.status === "in_progress" ? `
                   <div style="display:flex;gap:6px">
-                    <button type="button" class="btn btn-outline-yellow btn-sm edit-it-price" data-oid="${order.id}" data-iid="${it.id}" data-name="${esc(itemName(it))}">💰</button>
                     <button type="button" class="btn btn-danger btn-sm del-it-btn" data-oid="${order.id}" data-iid="${it.id}">🗑️</button>
                   </div>
                 ` : ""}
@@ -1607,22 +1617,6 @@
       };
     });
 
-    document.querySelectorAll(".edit-it-price").forEach((btn) => {
-      btn.onclick = () => {
-        openPricePickerModal(btn.dataset.name, async (price, currency) => {
-          try {
-            await api(`/api/admin/orders/${btn.dataset.oid}/items/${btn.dataset.iid}/price`, {
-              method: "PUT",
-              body: JSON.stringify({ price, currency }),
-            });
-            toast(t("msg_saved"), "ok");
-            await refreshRoleData();
-            render();
-          } catch (err) { toast(errText(err.message), "err"); }
-        });
-      };
-    });
-
     document.querySelectorAll(".add-order-svc-btn").forEach((btn) => {
       btn.onclick = () => {
         const oid = Number(btn.dataset.oid);
@@ -1663,28 +1657,17 @@
               return svc ? { service_id: svc.id, name: svcName(svc), price: null, currency: "RUB" } : null;
             }).filter(Boolean);
             const allExtra = [...selectedItems, ...customList];
-            const nextStep = () => {
-              const unpriced = allExtra.find((c) => !c.price);
-              if (!unpriced) {
-                api(`/api/admin/orders/${oid}/items`, {
-                  method: "POST",
-                  body: JSON.stringify({ service_ids: [], custom_services: allExtra }),
-                }).then(async () => {
-                  closeModal();
-                  toast(t("msg_saved"), "ok");
-                  await refreshRoleData();
-                  render();
-                }).catch((e) => toast(errText(e.message), "err"));
-                return;
-              }
-              openPricePickerModal(unpriced.name, (price, currency) => {
-                unpriced.price = price;
-                unpriced.currency = currency;
-                nextStep();
-              });
-            };
+            const saveExtra = () => api(`/api/admin/orders/${oid}/items`, {
+              method: "POST",
+              body: JSON.stringify({ service_ids: [], custom_services: allExtra }),
+            }).then(async () => {
+              closeModal();
+              toast(t("msg_saved"), "ok");
+              await refreshRoleData();
+              render();
+            }).catch((e) => toast(errText(e.message), "err"));
             closeModal();
-            nextStep();
+            saveExtra();
           };
         });
       };

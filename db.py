@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS order_items (
     worker_id            INTEGER REFERENCES workers(id),
     service_name         TEXT NOT NULL,
     price                INTEGER NOT NULL CHECK (price > 0),
+    price_confirmed      INTEGER NOT NULL DEFAULT 1,
     currency             TEXT NOT NULL CHECK (currency IN ('RUB', 'UZS')),
     status               TEXT NOT NULL DEFAULT 'in_progress'
                          CHECK (status IN ('in_progress', 'done')),
@@ -290,6 +291,13 @@ class Database:
             await self._conn.execute("ALTER TABLE orders ADD COLUMN debtor_id INTEGER")
         if "owner_phone" not in order_columns:
             await self._conn.execute("ALTER TABLE orders ADD COLUMN owner_phone TEXT")
+        cur = await self._conn.execute("PRAGMA table_info(order_items)")
+        item_columns = {row[1] for row in await cur.fetchall()}
+        await cur.close()
+        if "price_confirmed" not in item_columns:
+            await self._conn.execute(
+                "ALTER TABLE order_items ADD COLUMN price_confirmed INTEGER NOT NULL DEFAULT 1"
+            )
         cur = await self._conn.execute("PRAGMA table_info(debtors)")
         debtor_columns = {row[1] for row in await cur.fetchall()}
         await cur.close()
@@ -334,6 +342,9 @@ class Database:
                 )
                 await conn.execute(
                     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS owner_phone TEXT"
+                )
+                await conn.execute(
+                    "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS price_confirmed INTEGER NOT NULL DEFAULT 1"
                 )
                 await conn.execute(
                     "ALTER TABLE debtors ADD COLUMN IF NOT EXISTS photo_data BYTEA"
@@ -885,11 +896,11 @@ class Database:
                 items_to_insert.append((
                     service_id,
                     service.get("name_ru") or service["name"],
-                    service["price"],
+                    1,
                     service["currency"],
                 ))
         for custom in custom_services:
-            items_to_insert.append((custom.get("service_id"), custom["name"], custom["price"], custom["currency"]))
+            items_to_insert.append((custom.get("service_id"), custom["name"], 1, "RUB"))
 
         if not items_to_insert:
             return None
@@ -901,20 +912,12 @@ class Database:
             (car_plate, owner_phone, payment_type, taxi_park_id, debtor_id, utcnow()),
             commit=False,
         )
-        debt_amount = sum(int(price) for _, _, price, _ in items_to_insert)
         for service_id, service_name, price, currency in items_to_insert:
             await self._exec(
-                "INSERT INTO order_items (order_id, service_id, worker_id, service_name, price, currency, status) "
-                "VALUES (?, ?, NULL, ?, ?, ?, 'in_progress')",
+                "INSERT INTO order_items "
+                "(order_id, service_id, worker_id, service_name, price, price_confirmed, currency, status) "
+                "VALUES (?, ?, NULL, ?, ?, 0, ?, 'in_progress')",
                 (order_id, service_id, service_name, price, currency),
-                commit=False,
-            )
-        if payment_type == "debt" and taxi_park_id and debtor_id:
-            await self._exec(
-                "INSERT INTO debts "
-                "(order_id, debtor_id, taxi_park_id, amount, paid_amount, status, created_at) "
-                "VALUES (?, ?, ?, ?, 0, 'open', ?)",
-                (order_id, debtor_id, taxi_park_id, debt_amount, utcnow()),
                 commit=False,
             )
         await self._commit()
@@ -1023,7 +1026,7 @@ class Database:
             (worker_id,),
         )
 
-    async def mark_item_worker_reported_done(self, item_id: int, worker_id: int):
+    async def mark_item_worker_reported_done(self, item_id: int, worker_id: int, price: int):
         item = await self._one(
             "SELECT oi.*, o.car_plate FROM order_items oi "
             "JOIN orders o ON o.id = oi.order_id "
@@ -1035,12 +1038,19 @@ class Database:
         if item.get("worker_reported_done"):
             return {**item, "already_reported": True}
         await self._exec(
-            "UPDATE order_items SET worker_reported_done = 1 WHERE id = ?",
-            (item_id,),
+            "UPDATE order_items SET price = ?, price_confirmed = 1, worker_reported_done = 1 "
+            "WHERE id = ?",
+            (price, item_id),
         )
-        return {**item, "worker_reported_done": 1, "already_reported": False}
+        return {
+            **item,
+            "price": price,
+            "price_confirmed": 1,
+            "worker_reported_done": 1,
+            "already_reported": False,
+        }
 
-    async def confirm_order_item_done(self, item_id: int):
+    async def confirm_order_item_done(self, item_id: int, price: int):
         item = await self._one(
             "SELECT oi.*, o.car_plate, w.full_name AS worker_name "
             "FROM order_items oi "
@@ -1053,12 +1063,16 @@ class Database:
             return None
         now = utcnow()
         await self._exec(
-            "UPDATE order_items SET status = 'done', finished_at = ? WHERE id = ?",
-            (now, item_id),
+            "UPDATE order_items SET price = ?, price_confirmed = 1, status = 'done', finished_at = ? "
+            "WHERE id = ?",
+            (price, now, item_id),
             commit=False,
         )
         completed_order = await self._finalize_order_if_all_done(item["order_id"], now)
         await self._commit()
+        item["price"] = price
+        item["price_confirmed"] = 1
+        item["status"] = "done"
         item["completed_order"] = completed_order
         return item
 
@@ -1086,20 +1100,39 @@ class Database:
                     (order_id, total["total"], total["currency"], now),
                     commit=False,
                 )
+        order = await self._one(
+            "SELECT payment_type, taxi_park_id, debtor_id FROM orders WHERE id = ?",
+            (order_id,),
+        )
+        if order and order["payment_type"] == "debt" and order["taxi_park_id"] and order["debtor_id"]:
+            existing_debt = await self._one(
+                "SELECT id FROM debts WHERE order_id = ? LIMIT 1",
+                (order_id,),
+            )
+            if not existing_debt:
+                total = await self._one(
+                    "SELECT SUM(price) AS amount FROM order_items WHERE order_id = ?",
+                    (order_id,),
+                )
+                await self._exec(
+                    "INSERT INTO debts "
+                    "(order_id, debtor_id, taxi_park_id, amount, paid_amount, status, created_at) "
+                    "VALUES (?, ?, ?, ?, 0, 'open', ?)",
+                    (
+                        order_id,
+                        order["debtor_id"],
+                        order["taxi_park_id"],
+                        total["amount"],
+                        now,
+                    ),
+                    commit=False,
+                )
         return True
 
     async def update_order_plate(self, order_id: int, car_plate: str) -> bool:
         rc = await self._exec(
             "UPDATE orders SET car_plate = ? WHERE id = ? AND status IN ('new', 'in_progress')",
             (car_plate, order_id),
-        )
-        return rc > 0
-
-    async def update_order_item_price(self, item_id: int, order_id: int, price: int, currency: str) -> bool:
-        rc = await self._exec(
-            "UPDATE order_items SET price = ?, currency = ? "
-            "WHERE id = ? AND order_id = ? AND status = 'in_progress'",
-            (price, currency, item_id, order_id),
         )
         return rc > 0
 
@@ -1132,17 +1165,18 @@ class Database:
                 items_to_insert.append((
                     service_id,
                     service.get("name_ru") or service["name"],
-                    service["price"],
+                    1,
                     service["currency"],
                 ))
         for custom in custom_services:
-            items_to_insert.append((custom.get("service_id"), custom["name"], custom["price"], custom["currency"]))
+            items_to_insert.append((custom.get("service_id"), custom["name"], 1, "RUB"))
         if not items_to_insert:
             return 0
         for service_id, service_name, price, currency in items_to_insert:
             await self._exec(
-                "INSERT INTO order_items (order_id, service_id, worker_id, service_name, price, currency, status) "
-                "VALUES (?, ?, NULL, ?, ?, ?, 'in_progress')",
+                "INSERT INTO order_items "
+                "(order_id, service_id, worker_id, service_name, price, price_confirmed, currency, status) "
+                "VALUES (?, ?, NULL, ?, ?, 0, ?, 'in_progress')",
                 (order_id, service_id, service_name, price, currency),
                 commit=False,
             )
