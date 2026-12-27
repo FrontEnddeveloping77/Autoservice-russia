@@ -179,6 +179,7 @@
         cannot_delete_last_item: "Нельзя удалить последнюю работу. Удалите саму машину.",
         already_checked_in: "Вы уже отметили приход сегодня.",
         must_check_in: "Сначала нажмите «Я пришёл в мастерскую» и отправьте видео.",
+        worker_not_at_work: "Нельзя назначить работу сотруднику, который не пришёл на смену.",
         video_required: "Пожалуйста, запишите или выберите видео.",
         already_reported: "Вы уже сообщили администратору о готовности.",
         video_too_large: "Видео слишком большое (макс. 4 МБ). Сделайте запись покороче.",
@@ -368,6 +369,7 @@
         cannot_delete_last_item: "Oxirgi ishni o'chirib bo'lmaydi. Butun mashinani o'chiring.",
         already_checked_in: "Siz bugun allaqachon ishxonaga kelgansiz.",
         must_check_in: "Avval «Men ishxonaga keldim» tugmasini bosib video yuboring.",
+        worker_not_at_work: "Ishga kelmagan xodimga ish biriktirib bo'lmaydi.",
         video_required: "Iltimos, video yozing yoki tanlang.",
         already_reported: "Bu ish tugatilgani haqida allaqachon yuborilgan.",
         video_too_large: "Video hajmi juda katta (maks. 4 MB). Qisqaroq yozib yuboring.",
@@ -1436,7 +1438,7 @@
           <p style="margin-top:0;font-weight:700">${esc(t("choose_worker"))}:</p>
           <div class="stack">
             ${ad.workers.map((w) => `
-              <button type="button" class="pick-btn" data-wid="${w.id}">
+              <button type="button" class="pick-btn" data-wid="${w.id}" ${w.at_work ? "" : "disabled"}>
                 <span>👷 ${esc(w.full_name)} — ${esc(w.specialty)}</span>
                 <span class="pill ${w.at_work ? "pill-green" : "pill-muted"}">${esc(w.at_work ? t("at_work_badge") : t("off_work_badge"))}</span>
               </button>

@@ -691,6 +691,8 @@ def create_app(config: Config | None = None) -> FastAPI:
             return json_err("missing_fields")
         if not await db.get_worker(worker_id):
             return json_err("worker_not_found", status=404)
+        if not await db.is_worker_at_work(worker_id, cfg.tz):
+            return json_err("worker_not_at_work")
 
         assigned = await db.assign_order_items_to_worker(order_id, worker_id, item_ids)
         if not assigned:

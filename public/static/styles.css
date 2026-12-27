@@ -914,6 +914,11 @@ html, body {
   background: var(--yellow-dim);
 }
 
+.pick-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .price-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
