@@ -25,6 +25,8 @@ class Config:
     upload_dir: str
     is_vercel: bool
     cron_secret: str
+    contabo_api_url: str = ""
+    cookie_secure: bool = False
 
 
 def load_config() -> Config:
@@ -81,6 +83,13 @@ def load_config() -> Config:
     port = int(os.getenv("PORT", "8080"))
     host = os.getenv("HOST", "0.0.0.0").strip() or "0.0.0.0"
     cron_secret = os.getenv("CRON_SECRET", "").strip()
+    contabo_api_url = os.getenv("CONTABO_API_URL", "").strip().rstrip("/")
+    cookie_secure = os.getenv("COOKIE_SECURE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
     return Config(
         admin_login=admin_login,
         admin_password=admin_password,
@@ -93,4 +102,6 @@ def load_config() -> Config:
         upload_dir=upload_dir,
         is_vercel=is_vercel,
         cron_secret=cron_secret,
+        contabo_api_url=contabo_api_url,
+        cookie_secure=cookie_secure,
     )

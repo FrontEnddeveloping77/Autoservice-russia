@@ -1,8 +1,11 @@
 import os
 import tempfile
 import unittest
+from dataclasses import replace
+from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi.testclient import TestClient
 
 from app import create_app
@@ -74,6 +77,65 @@ class AdminAssignAttendanceTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
+
+    def test_vercel_api_fails_closed_without_contabo_url(self):
+        config = replace(self.config, is_vercel=True)
+
+        with TestClient(create_app(config)) as client:
+            response = client.get("/api/health")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"], "contabo_api_not_configured")
+
+    def test_vercel_api_forwards_request_and_session_cookie_to_contabo(self):
+        config = replace(
+            self.config,
+            is_vercel=True,
+            contabo_api_url="https://api.example.com",
+        )
+        upstream_response = httpx.Response(
+            200,
+            json={"ok": True},
+            headers=[("set-cookie", "ekonom_session=token; Secure; HttpOnly")],
+        )
+        proxy_client = Mock()
+        proxy_client.request = AsyncMock(return_value=upstream_response)
+        proxy_client.aclose = AsyncMock()
+
+        with patch("app.httpx.AsyncClient", return_value=proxy_client):
+            with TestClient(create_app(config)) as client:
+                response = client.get("/api/health?detail=1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"ok": True})
+        self.assertIn("ekonom_session=token", response.headers["set-cookie"])
+        proxy_client.request.assert_awaited_once()
+        args, _ = proxy_client.request.await_args
+        self.assertEqual(args[:2], ("GET", "https://api.example.com/api/health?detail=1"))
+
+    def test_vercel_contabo_proxy_does_not_connect_configured_database(self):
+        config = replace(
+            self.config,
+            is_vercel=True,
+            database_url="postgresql://legacy.invalid/not-used",
+            contabo_api_url="https://api.example.com",
+        )
+        database = Mock()
+        database.connect = AsyncMock()
+        database.seed_default_services = AsyncMock(return_value=0)
+        database.maybe_run_periodic_cleanup = AsyncMock()
+        database.close = AsyncMock()
+        proxy_client = Mock()
+        proxy_client.aclose = AsyncMock()
+
+        with patch("app.Database", return_value=database):
+            with patch("app.httpx.AsyncClient", return_value=proxy_client):
+                with TestClient(create_app(config)):
+                    pass
+
+        database.connect.assert_not_awaited()
+        database.seed_default_services.assert_not_awaited()
+        database.maybe_run_periodic_cleanup.assert_not_awaited()
 
 
 if __name__ == "__main__":

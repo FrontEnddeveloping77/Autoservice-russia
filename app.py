@@ -7,7 +7,9 @@ import secrets
 import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
+import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -86,7 +88,14 @@ def create_app(config: Config | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app_inst: FastAPI):
         cleanup_task = None
-        if not (cfg.is_vercel and not cfg.database_url):
+        proxy_client = None
+        if cfg.is_vercel and cfg.contabo_api_url:
+            proxy_client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
+            app_inst.state.contabo_client = proxy_client
+        if not (
+            cfg.is_vercel
+            and (not cfg.database_url or cfg.contabo_api_url)
+        ):
             await db.connect()
             seeded = await db.seed_default_services()
             if seeded:
@@ -103,10 +112,81 @@ def create_app(config: Config | None = None) -> FastAPI:
             if cleanup_task:
                 cleanup_task.cancel()
             await db.close()
+            if proxy_client:
+                await proxy_client.aclose()
 
     app = FastAPI(title="Эконом Автосервис", lifespan=lifespan)
     app.state.config = cfg
     app.state.db = db
+
+    @app.middleware("http")
+    async def proxy_api_to_contabo(request: Request, call_next):
+        if not cfg.is_vercel or not (
+            request.url.path == "/api" or request.url.path.startswith("/api/")
+        ):
+            return await call_next(request)
+
+        try:
+            upstream_url = urlsplit(cfg.contabo_api_url)
+            valid_upstream_url = (
+                upstream_url.scheme == "https"
+                and bool(upstream_url.hostname)
+                and not upstream_url.username
+                and not upstream_url.password
+                and not upstream_url.query
+                and not upstream_url.fragment
+            )
+        except ValueError:
+            valid_upstream_url = False
+        if not valid_upstream_url:
+            return JSONResponse(
+                {"ok": False, "error": "contabo_api_not_configured"},
+                status_code=503,
+            )
+
+        excluded_headers = {
+            "connection",
+            "content-encoding",
+            "content-length",
+            "host",
+            "keep-alive",
+            "proxy-authenticate",
+            "proxy-authorization",
+            "te",
+            "trailer",
+            "transfer-encoding",
+            "upgrade",
+        }
+        request_headers = [
+            (key.decode("latin-1"), value.decode("latin-1"))
+            for key, value in request.scope["headers"]
+            if key.decode("latin-1").lower() not in excluded_headers
+        ]
+        target_url = f"{cfg.contabo_api_url}{request.url.path}"
+        if request.url.query:
+            target_url = f"{target_url}?{request.url.query}"
+
+        try:
+            upstream = await request.app.state.contabo_client.request(
+                request.method,
+                target_url,
+                content=await request.body(),
+                headers=request_headers,
+            )
+        except httpx.RequestError:
+            logging.exception("Contabo API so'roviga ulanib bo'lmadi")
+            return JSONResponse(
+                {"ok": False, "error": "contabo_api_unavailable"},
+                status_code=502,
+            )
+
+        response = Response(content=upstream.content, status_code=upstream.status_code)
+        response.raw_headers = [
+            (key.lower().encode("latin-1"), value.encode("latin-1"))
+            for key, value in upstream.headers.multi_items()
+            if key.lower() not in excluded_headers
+        ]
+        return response
 
     @app.exception_handler(HTTPException)
     async def _http_exc_handler(request: Request, exc: HTTPException):
@@ -167,7 +247,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             value=token,
             httponly=True,
             samesite="lax",
-            secure=cfg.is_vercel,
+            secure=cfg.is_vercel or cfg.cookie_secure,
             max_age=86400 * 14,
             path="/",
         )
