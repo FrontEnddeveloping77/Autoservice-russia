@@ -104,14 +104,19 @@ class AdminAssignAttendanceTests(unittest.TestCase):
 
         with patch("app.httpx.AsyncClient", return_value=proxy_client):
             with TestClient(create_app(config)) as client:
-                response = client.get("/api/health?detail=1")
+                response = client.get(
+                    "/api/health?detail=1",
+                    headers={"Accept-Encoding": "gzip, deflate, br, zstd"},
+                )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True})
         self.assertIn("ekonom_session=token", response.headers["set-cookie"])
         proxy_client.request.assert_awaited_once()
-        args, _ = proxy_client.request.await_args
+        args, kwargs = proxy_client.request.await_args
         self.assertEqual(args[:2], ("GET", "https://api.example.com/api/health?detail=1"))
+        request_headers = {key.lower(): value for key, value in kwargs["headers"]}
+        self.assertEqual(request_headers["accept-encoding"], "identity")
 
     def test_vercel_contabo_proxy_does_not_connect_configured_database(self):
         config = replace(

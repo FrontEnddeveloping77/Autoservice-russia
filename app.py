@@ -148,6 +148,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             "connection",
             "content-encoding",
             "content-length",
+            "accept-encoding",
             "host",
             "keep-alive",
             "proxy-authenticate",
@@ -162,6 +163,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             for key, value in request.scope["headers"]
             if key.decode("latin-1").lower() not in excluded_headers
         ]
+        request_headers.append(("Accept-Encoding", "identity"))
         target_url = f"{cfg.contabo_api_url}{request.url.path}"
         if request.url.query:
             target_url = f"{target_url}?{request.url.query}"
